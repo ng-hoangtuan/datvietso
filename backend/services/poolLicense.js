@@ -1,0 +1,1173 @@
+const { ObjectId } = require('mongodb');
+const { encrypt, decrypt, maskKey } = require('./assetCrypto');
+const { checkUserPermission, getUserEffectivePermissions } = require('./permission');
+
+/**
+ * Tầng nghiệp vụ Kho Key / License (Pool Key) & Điều phối cấp phát tập trung.
+ * Triển khai theo đặc tả Docs/assets.md và Docs/permission.md.
+ */
+function poolLicenseService(db, io) {
+    const digitalAssets = db.collection('digitalAssets');
+    const licenseRequests = db.collection('licenseRequests');
+    const users = db.collection('users');
+    const crmCustomers = db.collection('crmCustomers');
+    const kanbanBoards = db.collection('kanbanBoards');
+    const kanbanCards = db.collection('kanbanCards');
+    const calendarEvents = db.collection('calendarEvents');
+    const auditLogs = db.collection('assetAuditLogs');
+
+    const toId = (v) => (v && ObjectId.isValid(String(v)) ? new ObjectId(String(v)) : null);
+
+    /** Chuẩn hoá trạng thái về chuẩn Docs/assets.md */
+    const normalizeStatus = (st) => {
+        if (!st) return 'Available';
+        const s = String(st).toLowerCase();
+        if (s === 'available') return 'Available';
+        if (s === 'allocated' || s === 'assigned') return 'Allocated';
+        if (s === 'active') return 'Active';
+        if (s === 'returned') return 'Returned';
+        if (s === 'expired') return 'Expired';
+        if (s === 'revoked' || s === 'burned') return 'Revoked';
+        return st;
+    };
+
+    /** Ghi log kiểm toán */
+    async function audit(entry) {
+        await auditLogs.insertOne({
+            assetId: entry.assetId || null,
+            assetKind: 'digital',
+            action: entry.action,
+            actorId: entry.actorId || null,
+            actorName: entry.actorName || 'Hệ thống',
+            targetUserId: entry.targetUserId || null,
+            targetUserName: entry.targetUserName || null,
+            metadata: entry.metadata || {},
+            createdAt: new Date(),
+        });
+    }
+
+    /** Bắn thông báo Socket.io realtime tới user */
+    function notifyUser(userId, eventName, payload) {
+        if (!io || !userId) return;
+        io.to(`user_${String(userId)}`).emit(eventName, {
+            ...payload,
+            timestamp: new Date(),
+        });
+    }
+
+    /**
+     * 1. Tổng quan kho Key trong Pool (Admin & IT Lead)
+     * Thống kê số lượng theo từng sản phẩm và vòng đời trạng thái
+     */
+    async function getPoolSummary() {
+        const assets = await digitalAssets.find({}).toArray();
+
+        let totalKeys = 0;
+        const byStatus = {
+            Available: 0,
+            Allocated: 0,
+            Active: 0,
+            Returned: 0,
+            Expired: 0,
+            Revoked: 0,
+        };
+
+        const products = [];
+
+        for (const a of assets) {
+            const pool = a.keyPool || [];
+            const prodStats = {
+                Available: 0,
+                Allocated: 0,
+                Active: 0,
+                Returned: 0,
+                Expired: 0,
+                Revoked: 0,
+            };
+
+            for (const k of pool) {
+                const norm = normalizeStatus(k.status);
+                byStatus[norm] = (byStatus[norm] || 0) + 1;
+                prodStats[norm] = (prodStats[norm] || 0) + 1;
+                totalKeys++;
+            }
+
+            products.push({
+                id: String(a._id),
+                name: a.name,
+                provider: a.provider,
+                packagingType: a.packagingType,
+                fulfillmentMethod: a.fulfillmentMethod,
+                totalKeys: pool.length,
+                stats: prodStats,
+                hasSecret: !!a.encryptedSecret,
+            });
+        }
+
+        return {
+            totalKeys,
+            byStatus,
+            products,
+        };
+    }
+
+    /**
+     * 2. Danh sách chi tiết các Key trong Pool
+     * - Admin: Xem toàn bộ
+     * - IT Lead: Xem toàn bộ trạng thái & metadata (không lộ raw secret)
+     * - IT Member: CHỈ xem các Key được cấp đích danh cho mình (gắn với khách hàng phụ trách)
+     */
+    async function getPoolKeys(filter = {}, actor) {
+        const role = (actor.role || '').toUpperCase();
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+        const isITLead = role === 'IT_LEAD';
+        const isITMember = ['IT', 'IT_MEMBER'].includes(role);
+
+        const assets = await digitalAssets.find({}).toArray();
+        const result = [];
+
+        for (const a of assets) {
+            if (filter.digitalAssetId && String(a._id) !== String(filter.digitalAssetId)) {
+                continue;
+            }
+
+            const pool = a.keyPool || [];
+            for (const k of pool) {
+                const norm = normalizeStatus(k.status);
+
+                // Lọc theo trạng thái
+                if (filter.status && filter.status !== 'ALL' && norm !== normalizeStatus(filter.status)) {
+                    continue;
+                }
+
+                // IT Member CHỈ xem được key được cấp cho mình
+                if (isITMember && !isAdmin && !isITLead) {
+                    if (String(k.assignedToMemberId) !== String(actor.id)) {
+                        continue;
+                    }
+                }
+
+                // IT Lead có thể lọc theo khách hàng hoặc xem toàn bộ
+                if (filter.customerId && String(k.customerId) !== String(filter.customerId)) {
+                    continue;
+                }
+
+                result.push({
+                    keyId: String(k.keyId),
+                    digitalAssetId: String(a._id),
+                    digitalAssetName: a.name,
+                    provider: a.provider,
+                    status: norm,
+                    label: k.label || null,
+                    assignedToMemberId: k.assignedToMemberId ? String(k.assignedToMemberId) : null,
+                    assignedToMemberName: k.assignedToMemberName || null,
+                    customerId: k.customerId ? String(k.customerId) : null,
+                    customerName: k.customerName || null,
+                    allocatedAt: k.allocatedAt || null,
+                    activatedAt: k.activatedAt || null,
+                    assignedBy: k.assignedBy ? String(k.assignedBy) : null,
+                    assignedByName: k.assignedByName || null,
+                    expiryDate: k.expiryDate || a.expiryDate || null,
+                    note: k.note || null,
+                });
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * 3. Nhập Key mới vào Pool (Độc quyền Admin)
+     */
+    async function importKeysToPool(digitalAssetId, rawKeys = [], actor, label = null) {
+        const role = (actor.role || '').toUpperCase();
+        const canManage = await checkUserPermission(db, actor.id, 'pool.manage');
+        if (!canManage && !['SUPER_ADMIN', 'ADMIN'].includes(role)) {
+            throw new Error('Bạn không có quyền quản lý kho Key (pool.manage)!');
+        }
+
+        const assetId = toId(digitalAssetId);
+        if (!assetId) throw new Error('digitalAssetId không hợp lệ');
+
+        const asset = await digitalAssets.findOne({ _id: assetId });
+        if (!asset) throw new Error('Không tìm thấy tài sản bản quyền trong kho');
+
+        const now = new Date();
+        const newPoolEntries = [];
+
+        for (const raw of rawKeys) {
+            const clean = String(raw).trim();
+            if (!clean) continue;
+
+            const enc = encrypt(clean);
+            if (!enc) continue;
+
+            newPoolEntries.push({
+                keyId: new ObjectId(),
+                encryptedKey: enc,
+                status: 'Available',
+                label: label || `Key nhập ngày ${now.toLocaleDateString('vi-VN')}`,
+                assignedToAssignmentId: null,
+                assignedToMemberId: null,
+                assignedToMemberName: null,
+                customerId: null,
+                customerName: null,
+                allocatedAt: null,
+                activatedAt: null,
+                assignedBy: null,
+                assignedByName: null,
+                expiryDate: asset.expiryDate || null,
+                note: null,
+            });
+        }
+
+        if (newPoolEntries.length === 0) {
+            throw new Error('Không có key hợp lệ để nhập');
+        }
+
+        await digitalAssets.updateOne(
+            { _id: assetId },
+            {
+                $push: { keyPool: { $each: newPoolEntries } },
+                $set: { updatedAt: now },
+            }
+        );
+
+        await audit({
+            assetId,
+            action: 'POOL_KEYS_IMPORTED',
+            actorId: actor.id,
+            actorName: actor.name,
+            metadata: { count: newPoolEntries.length, assetName: asset.name },
+        });
+
+        return {
+            success: true,
+            importedCount: newPoolEntries.length,
+            assetName: asset.name,
+        };
+    }
+
+    /**
+     * 4. Tạo yêu cầu License (Khách hàng hoặc IT Lead / Sales khởi tạo)
+     */
+    async function createLicenseRequest(data, actor) {
+        const { customerId, digitalAssetId, requestType = 'NEW', note } = data;
+
+        const cId = toId(customerId);
+        if (!cId) throw new Error('Thiếu hoặc sai customerId');
+
+        const customer = await crmCustomers.findOne({ _id: cId });
+        if (!customer) throw new Error('Không tìm thấy khách hàng trong CRM');
+
+        let assetName = 'License Bản Quyền';
+        let dId = null;
+        if (digitalAssetId) {
+            dId = toId(digitalAssetId);
+            const a = await digitalAssets.findOne({ _id: dId });
+            if (a) assetName = a.name;
+        }
+
+        const now = new Date();
+        const count = await licenseRequests.countDocuments();
+        const code = `REQ-${now.getFullYear()}-${String(count + 1).padStart(4, '0')}`;
+
+        const reqDoc = {
+            _id: new ObjectId(),
+            code,
+            customerId: cId,
+            customerName: customer.companyName || customer.contactName || 'Doanh Nghiệp',
+            customerCode: customer.code || null,
+            digitalAssetId: dId,
+            licenseName: assetName,
+            requestType: ['NEW', 'RENEW', 'REVOKE'].includes(requestType) ? requestType : 'NEW',
+            status: 'PENDING_ASSIGNMENT',
+            scenario: 'SCENARIO_A',
+            assignedMemberId: null,
+            assignedMemberName: null,
+            assignedBy: null,
+            assignedByName: null,
+            assignedByRole: null,
+            reassignHistory: [],
+            allocatedKeyId: null,
+            allocatedKeyMasked: null,
+            expiryDate: null,
+            activatedAt: null,
+            kanbanCardId: null,
+            calendarEventId: null,
+            note: note || '',
+            createdAt: now,
+            updatedAt: now,
+        };
+
+        await licenseRequests.insertOne(reqDoc);
+
+        // Báo cho các IT Lead và Admin
+        const leads = await users.find({
+            $or: [{ role: { $in: ['SUPER_ADMIN', 'ADMIN', 'IT_LEAD'] } }, { tags: { $in: ['IT', 'LEAD'] } }],
+            status: 'ACTIVE',
+        }).toArray();
+
+        for (const l of leads) {
+            notifyUser(l._id, 'license_request_created', {
+                title: 'Yêu cầu cấp phát License mới',
+                requestId: String(reqDoc._id),
+                code: reqDoc.code,
+                customerName: reqDoc.customerName,
+                licenseName: reqDoc.licenseName,
+            });
+        }
+
+        return reqDoc;
+    }
+
+    /**
+     * 5. Kịch bản A — Phân công xử lý: IT Lead chỉ định IT Member phụ trách
+     */
+    async function assignMemberToRequest(requestId, memberId, actor, note = '') {
+        const role = (actor.role || '').toUpperCase();
+        const canAssign = await checkUserPermission(db, actor.id, 'license.assign_staff');
+        if (!canAssign && !['SUPER_ADMIN', 'ADMIN', 'IT_LEAD'].includes(role)) {
+            throw new Error('Bạn không có quyền điều phối nhân sự xử lý (license.assign_staff)!');
+        }
+
+        const rId = toId(requestId);
+        const mId = toId(memberId);
+        if (!rId || !mId) throw new Error('requestId hoặc memberId không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu License');
+
+        const member = await users.findOne({ _id: mId });
+        if (!member) throw new Error('Không tìm thấy nhân viên IT được chỉ định');
+
+        const now = new Date();
+        const roleLabel = ['SUPER_ADMIN', 'ADMIN'].includes(role) ? 'Admin' : 'IT Lead';
+
+        await licenseRequests.updateOne(
+            { _id: rId },
+            {
+                $set: {
+                    assignedMemberId: mId,
+                    assignedMemberName: member.fullName,
+                    assignedBy: actor.id,
+                    assignedByName: actor.name,
+                    assignedByRole: roleLabel,
+                    status: 'ASSIGNED_MEMBER',
+                    note: note ? `${reqDoc.note || ''}\n[${roleLabel}]: ${note}`.trim() : reqDoc.note,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Gửi thông báo cho Admin (để Admin kiểm tra Pool Key và cấp key)
+        const admins = await users.find({
+            role: { $in: ['SUPER_ADMIN', 'ADMIN'] },
+            status: 'ACTIVE',
+        }).toArray();
+
+        for (const adm of admins) {
+            notifyUser(adm._id, 'license_member_assigned', {
+                title: 'Yêu cầu chờ Admin cấp Key từ Pool',
+                requestId: String(rId),
+                code: reqDoc.code,
+                customerName: reqDoc.customerName,
+                assignedMemberName: member.fullName,
+            });
+        }
+
+        // Báo cho IT Member biết đã được nhận việc
+        notifyUser(mId, 'license_assigned_to_you', {
+            title: 'Bạn được phân công phụ trách khách hàng',
+            requestId: String(rId),
+            code: reqDoc.code,
+            customerName: reqDoc.customerName,
+        });
+
+        return {
+            success: true,
+            requestId: String(rId),
+            assignedMemberName: member.fullName,
+            status: 'ASSIGNED_MEMBER',
+        };
+    }
+
+    /**
+     * Tự động tạo thẻ Kanban và Lịch Calendar khi cấp Key thành công (Mục 1.5 Docs/assets.md)
+     */
+    async function createKanbanAndCalendar(customer, member, licenseName, expiryDate, actor, requestId) {
+        const now = new Date();
+        let kanbanCardId = null;
+        let calendarEventId = null;
+
+        try {
+            // 1. Tìm hoặc tạo board Kanban cho khách hàng / triển khai
+            let board = await kanbanBoards.findOne({
+                $or: [{ ownerId: actor.id }, { title: /triển khai|dự án/i }],
+            });
+
+            if (!board) {
+                board = await kanbanBoards.findOne({});
+            }
+
+            if (board && board.columns && board.columns.length > 0) {
+                const colId = board.columns[0]._id;
+                const cardDoc = {
+                    _id: new ObjectId(),
+                    boardId: board._id,
+                    columnId: colId,
+                    title: `[License] Kích hoạt ${licenseName} - ${customer.companyName || customer.contactName}`,
+                    description: `Cấp phát và kích hoạt license ${licenseName} cho khách hàng ${customer.companyName}.\nNgười phụ trách: ${member.fullName}.\nThời hạn: ${expiryDate ? expiryDate.toLocaleDateString('vi-VN') : 'Vĩnh viễn'}.`,
+                    priority: 'HIGH',
+                    startDate: now,
+                    dueDate: new Date(now.getTime() + 7 * 86400000), // hạn chót 7 ngày
+                    estimatedHours: 4,
+                    actualHours: 0,
+                    position: 0,
+                    isCompleted: false,
+                    completedAt: null,
+                    assignees: [member.fullName],
+                    tagIds: [],
+                    checklists: [
+                        { _id: new ObjectId(), title: 'Đối soát yêu cầu khách hàng', isCompleted: false },
+                        { _id: new ObjectId(), title: 'Cài đặt & kích hoạt Key', isCompleted: false },
+                        { _id: new ObjectId(), title: 'Xác nhận hoàn tất trên hệ thống', isCompleted: false },
+                    ],
+                    comments: [],
+                    attachments: [],
+                    createdBy: actor.id,
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                await kanbanCards.insertOne(cardDoc);
+                kanbanCardId = cardDoc._id;
+            }
+
+            // 2. Tạo Calendar Event trên lịch của IT Member phụ trách
+            const eventDoc = {
+                _id: new ObjectId(),
+                title: `Triển khai License ${licenseName} - ${customer.companyName}`,
+                description: `Hạn hoàn thành kích hoạt license cho ${customer.companyName}. IT phụ trách: ${member.fullName}.`,
+                categoryId: null,
+                category: { name: 'Triển Khai Bản Quyền', color: '#7367F0' },
+                startTime: now,
+                endTime: new Date(now.getTime() + 2 * 3600000),
+                isAllDay: false,
+                location: customer.address || 'Hỗ trợ từ xa / Online',
+                meetingUrl: null,
+                recurrenceRule: 'NONE',
+                recurrenceEnd: null,
+                relatedType: 'LICENSE',
+                relatedId: requestId,
+                attendees: [
+                    { userId: member._id, name: member.fullName, email: member.email, responseStatus: 'ACCEPTED' },
+                ],
+                reminders: [],
+                createdBy: actor.id,
+                createdAt: now,
+                updatedAt: now,
+            };
+            await calendarEvents.insertOne(eventDoc);
+            calendarEventId = eventDoc._id;
+        } catch (e) {
+            console.error('[PoolLicense] Error creating Kanban/Calendar integration:', e.message);
+        }
+
+        return { kanbanCardId, calendarEventId };
+    }
+
+    /**
+     * 6. Kịch bản A — Admin xuất Key từ Pool cho IT Member (Chuyển Key thành 'Allocated')
+     */
+    async function allocateKeyToRequest(requestId, digitalAssetId, keyId, actor) {
+        const role = (actor.role || '').toUpperCase();
+        const canAllocate = await checkUserPermission(db, actor.id, 'license.allocate_key');
+        if (!canAllocate && !['SUPER_ADMIN', 'ADMIN'].includes(role)) {
+            throw new Error('Bạn không có quyền cấp Key từ Pool (license.allocate_key)!');
+        }
+
+        const rId = toId(requestId);
+        const aId = toId(digitalAssetId);
+        const kId = toId(keyId);
+        if (!rId || !aId || !kId) throw new Error('Tham số không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
+        if (!reqDoc.assignedMemberId) {
+            throw new Error('Yêu cầu chưa được phân công IT Member!');
+        }
+
+        const asset = await digitalAssets.findOne({ _id: aId });
+        if (!asset) throw new Error('Không tìm thấy tài sản trong kho');
+
+        const keyIndex = (asset.keyPool || []).findIndex(
+            (k) => String(k.keyId) === String(kId) && normalizeStatus(k.status) === 'Available'
+        );
+        if (keyIndex === -1) {
+            throw new Error('Key này không khả dụng trong Pool (hoặc đã bị cấp cho người khác)!');
+        }
+
+        const targetKey = asset.keyPool[keyIndex];
+        const rawDecrypted = decrypt(targetKey.encryptedKey);
+        const masked = maskKey(rawDecrypted);
+
+        const member = await users.findOne({ _id: reqDoc.assignedMemberId });
+        const customer = await crmCustomers.findOne({ _id: reqDoc.customerId });
+        const now = new Date();
+        const expiryDate = asset.expiryDate || new Date(now.getTime() + 365 * 86400000);
+
+        // Khóa Key sang 'Allocated'
+        await digitalAssets.updateOne(
+            { _id: aId, 'keyPool.keyId': kId },
+            {
+                $set: {
+                    'keyPool.$.status': 'Allocated',
+                    'keyPool.$.assignedToMemberId': reqDoc.assignedMemberId,
+                    'keyPool.$.assignedToMemberName': member?.fullName || reqDoc.assignedMemberName,
+                    'keyPool.$.customerId': reqDoc.customerId,
+                    'keyPool.$.customerName': reqDoc.customerName,
+                    'keyPool.$.allocatedAt': now,
+                    'keyPool.$.assignedBy': actor.id,
+                    'keyPool.$.assignedByName': actor.name,
+                    'keyPool.$.expiryDate': expiryDate,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Tích hợp CRM - Kanban - Calendar (Mục 1.5)
+        const { kanbanCardId, calendarEventId } = await createKanbanAndCalendar(
+            customer || { companyName: reqDoc.customerName },
+            member || { _id: reqDoc.assignedMemberId, fullName: reqDoc.assignedMemberName },
+            asset.name,
+            expiryDate,
+            actor,
+            rId
+        );
+
+        // Cập nhật CRM Customer assignedTo sang IT Member
+        if (customer) {
+            await crmCustomers.updateOne(
+                { _id: customer._id },
+                { $set: { assignedTo: reqDoc.assignedMemberId, updatedAt: now } }
+            );
+        }
+
+        await licenseRequests.updateOne(
+            { _id: rId },
+            {
+                $set: {
+                    digitalAssetId: aId,
+                    licenseName: asset.name,
+                    allocatedKeyId: kId,
+                    allocatedKeyMasked: masked,
+                    status: 'KEY_ALLOCATED',
+                    expiryDate,
+                    kanbanCardId,
+                    calendarEventId,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Báo cho IT Member
+        notifyUser(reqDoc.assignedMemberId, 'key_allocated_to_you', {
+            title: 'Admin đã xuất Key từ Pool cho bạn!',
+            requestId: String(rId),
+            code: reqDoc.code,
+            customerName: reqDoc.customerName,
+            licenseName: asset.name,
+            maskedKey: masked,
+        });
+
+        await audit({
+            assetId: aId,
+            action: 'POOL_KEY_ALLOCATED',
+            actorId: actor.id,
+            actorName: actor.name,
+            targetUserId: reqDoc.assignedMemberId,
+            targetUserName: member?.fullName,
+            metadata: { requestId: String(rId), customerName: reqDoc.customerName, assetName: asset.name },
+        });
+
+        return {
+            success: true,
+            status: 'KEY_ALLOCATED',
+            maskedKey: masked,
+            assetName: asset.name,
+        };
+    }
+
+    /**
+     * 7. Kịch bản B — Luồng thay thế: Admin trực tiếp điều phối (Gộp thao tác)
+     * Vừa chọn Khách hàng, vừa chọn IT Member, vừa xuất Key từ Pool trên cùng 1 màn hình.
+     */
+    async function directDispatch(data, actor) {
+        const role = (actor.role || '').toUpperCase();
+        const canAllocate = await checkUserPermission(db, actor.id, 'license.allocate_key');
+        if (!canAllocate && !['SUPER_ADMIN', 'ADMIN'].includes(role)) {
+            throw new Error('Bạn không có quyền thực hiện cấp Key điều phối trực tiếp (license.allocate_key)!');
+        }
+
+        const { customerId, memberId, digitalAssetId, keyId, note } = data;
+
+        const cId = toId(customerId);
+        const mId = toId(memberId);
+        const aId = toId(digitalAssetId);
+        const kId = toId(keyId);
+        if (!cId || !mId || !aId || !kId) throw new Error('Thiếu thông tin điều phối bắt buộc');
+
+        const customer = await crmCustomers.findOne({ _id: cId });
+        if (!customer) throw new Error('Không tìm thấy khách hàng');
+
+        const member = await users.findOne({ _id: mId });
+        if (!member) throw new Error('Không tìm thấy nhân viên IT');
+
+        const asset = await digitalAssets.findOne({ _id: aId });
+        if (!asset) throw new Error('Không tìm thấy bản quyền trong kho');
+
+        const keyIndex = (asset.keyPool || []).findIndex(
+            (k) => String(k.keyId) === String(kId) && normalizeStatus(k.status) === 'Available'
+        );
+        if (keyIndex === -1) {
+            throw new Error('Key đã chọn không khả dụng trong Pool!');
+        }
+
+        const targetKey = asset.keyPool[keyIndex];
+        const rawDecrypted = decrypt(targetKey.encryptedKey);
+        const masked = maskKey(rawDecrypted);
+
+        const now = new Date();
+        const expiryDate = asset.expiryDate || new Date(now.getTime() + 365 * 86400000);
+        const count = await licenseRequests.countDocuments();
+        const code = `REQ-${now.getFullYear()}-${String(count + 1).padStart(4, '0')}`;
+
+        // 1. Khóa Key sang 'Allocated'
+        await digitalAssets.updateOne(
+            { _id: aId, 'keyPool.keyId': kId },
+            {
+                $set: {
+                    'keyPool.$.status': 'Allocated',
+                    'keyPool.$.assignedToMemberId': mId,
+                    'keyPool.$.assignedToMemberName': member.fullName,
+                    'keyPool.$.customerId': cId,
+                    'keyPool.$.customerName': customer.companyName,
+                    'keyPool.$.allocatedAt': now,
+                    'keyPool.$.assignedBy': actor.id,
+                    'keyPool.$.assignedByName': actor.name,
+                    'keyPool.$.expiryDate': expiryDate,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        const rId = new ObjectId();
+
+        // 2. Tự động tạo Kanban & Calendar
+        const { kanbanCardId, calendarEventId } = await createKanbanAndCalendar(
+            customer,
+            member,
+            asset.name,
+            expiryDate,
+            actor,
+            rId
+        );
+
+        // 3. Cập nhật CRM Customer assignedTo
+        await crmCustomers.updateOne(
+            { _id: cId },
+            { $set: { assignedTo: mId, updatedAt: now } }
+        );
+
+        // 4. Tạo bản ghi LicenseRequest trạng thái 'KEY_ALLOCATED' (Kịch bản B)
+        const reqDoc = {
+            _id: rId,
+            code,
+            customerId: cId,
+            customerName: customer.companyName,
+            customerCode: customer.code || null,
+            digitalAssetId: aId,
+            licenseName: asset.name,
+            requestType: 'NEW',
+            status: 'KEY_ALLOCATED',
+            scenario: 'SCENARIO_B',
+            assignedMemberId: mId,
+            assignedMemberName: member.fullName,
+            assignedBy: actor.id,
+            assignedByName: actor.name,
+            assignedByRole: 'Admin',
+            reassignHistory: [],
+            allocatedKeyId: kId,
+            allocatedKeyMasked: masked,
+            expiryDate,
+            activatedAt: null,
+            kanbanCardId,
+            calendarEventId,
+            note: note || '[Kịch bản B] Admin điều phối trực tiếp',
+            createdAt: now,
+            updatedAt: now,
+        };
+
+        await licenseRequests.insertOne(reqDoc);
+
+        // Báo cho IT Member
+        notifyUser(mId, 'key_allocated_to_you', {
+            title: 'Admin đã xuất Key từ Pool cho bạn (Kịch bản B)!',
+            requestId: String(rId),
+            code: reqDoc.code,
+            customerName: reqDoc.customerName,
+            licenseName: asset.name,
+            maskedKey: masked,
+        });
+
+        await audit({
+            assetId: aId,
+            action: 'DIRECT_DISPATCH_COMPLETED',
+            actorId: actor.id,
+            actorName: actor.name,
+            targetUserId: mId,
+            targetUserName: member.fullName,
+            metadata: { code, customerName: customer.companyName, assetName: asset.name },
+        });
+
+        return {
+            success: true,
+            requestId: String(rId),
+            code,
+            status: 'KEY_ALLOCATED',
+            maskedKey: masked,
+        };
+    }
+
+    /**
+     * 8. Chống xung đột khi Re-assign (Điều chuyển nhân sự - Mục 1.5 Docs/assets.md)
+     * Chuyển quyền CRM/Kanban sang IT Member mới, gửi thông báo cho IT Lead và Member cũ.
+     */
+    async function reassignRequest(requestId, newMemberId, actor, reason = '') {
+        const role = (actor.role || '').toUpperCase();
+        if (!['SUPER_ADMIN', 'ADMIN', 'IT_LEAD'].includes(role)) {
+            throw new Error('Chỉ Admin hoặc IT Lead mới có quyền điều chuyển nhân sự!');
+        }
+
+        const rId = toId(requestId);
+        const newMId = toId(newMemberId);
+        if (!rId || !newMId) throw new Error('requestId hoặc newMemberId không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
+
+        const oldMemberId = reqDoc.assignedMemberId;
+        const oldMemberName = reqDoc.assignedMemberName;
+
+        if (String(oldMemberId) === String(newMId)) {
+            throw new Error('Nhân sự mới trùng với nhân sự đang phụ trách hiện tại');
+        }
+
+        const newMember = await users.findOne({ _id: newMId });
+        if (!newMember) throw new Error('Không tìm thấy nhân sự mới');
+
+        const now = new Date();
+        const historyEntry = {
+            previousMemberId: oldMemberId,
+            previousMemberName: oldMemberName,
+            newMemberId: newMId,
+            newMemberName: newMember.fullName,
+            changedBy: actor.id,
+            changedByName: actor.name,
+            changedAt: now,
+            reason: reason || 'Điều chuyển công việc',
+        };
+
+        // 1. Cập nhật License Request
+        await licenseRequests.updateOne(
+            { _id: rId },
+            {
+                $set: {
+                    assignedMemberId: newMId,
+                    assignedMemberName: newMember.fullName,
+                    updatedAt: now,
+                },
+                $push: { reassignHistory: historyEntry },
+            }
+        );
+
+        // 2. Chuyển quyền CRM Customer
+        if (reqDoc.customerId) {
+            await crmCustomers.updateOne(
+                { _id: reqDoc.customerId },
+                { $set: { assignedTo: newMId, updatedAt: now } }
+            );
+        }
+
+        // 3. Chuyển Kanban Card assignees
+        if (reqDoc.kanbanCardId) {
+            await kanbanCards.updateOne(
+                { _id: reqDoc.kanbanCardId },
+                { $set: { assignees: [newMember.fullName], updatedAt: now } }
+            );
+        }
+
+        // 4. Nếu key đã Allocated, cập nhật assignedTo trong keyPool
+        if (reqDoc.digitalAssetId && reqDoc.allocatedKeyId) {
+            await digitalAssets.updateOne(
+                { _id: reqDoc.digitalAssetId, 'keyPool.keyId': reqDoc.allocatedKeyId },
+                {
+                    $set: {
+                        'keyPool.$.assignedToMemberId': newMId,
+                        'keyPool.$.assignedToMemberName': newMember.fullName,
+                        updatedAt: now,
+                    },
+                }
+            );
+        }
+
+        // 5. Gửi thông báo cho IT Member cũ
+        if (oldMemberId) {
+            notifyUser(oldMemberId, 'reassigned_removed', {
+                title: 'Công việc đã được điều chuyển sang người khác',
+                requestId: String(rId),
+                code: reqDoc.code,
+                customerName: reqDoc.customerName,
+                newMemberName: newMember.fullName,
+                reason,
+            });
+        }
+
+        // 6. Gửi thông báo cho IT Member mới
+        notifyUser(newMId, 'reassigned_assigned', {
+            title: 'Bạn được tiếp nhận bàn giao khách hàng',
+            requestId: String(rId),
+            code: reqDoc.code,
+            customerName: reqDoc.customerName,
+            previousMemberName: oldMemberName,
+        });
+
+        // 7. Gửi thông báo cho IT Lead
+        const itLeads = await users.find({
+            role: 'IT_LEAD',
+            status: 'ACTIVE',
+        }).toArray();
+        for (const lead of itLeads) {
+            notifyUser(lead._id, 'reassigned_notice_to_lead', {
+                title: `Admin đã điều chuyển nhân sự xử lý [${reqDoc.code}]`,
+                requestId: String(rId),
+                customerName: reqDoc.customerName,
+                from: oldMemberName,
+                to: newMember.fullName,
+            });
+        }
+
+        await audit({
+            assetId: reqDoc.digitalAssetId,
+            action: 'REASSIGN_COMPLETED',
+            actorId: actor.id,
+            actorName: actor.name,
+            targetUserId: newMId,
+            targetUserName: newMember.fullName,
+            metadata: { from: oldMemberName, to: newMember.fullName, reason },
+        });
+
+        return {
+            success: true,
+            previousMemberName: oldMemberName,
+            newMemberName: newMember.fullName,
+        };
+    }
+
+    /**
+     * 9. Kích hoạt & Đối soát (IT Member thực hiện)
+     * Cập nhật Key sang 'Active', cập nhật yêu cầu sang 'ACTIVE'/'COMPLETED'.
+     */
+    async function activateLicense(requestId, actor) {
+        const rId = toId(requestId);
+        if (!rId) throw new Error('requestId không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
+
+        const role = (actor.role || '').toUpperCase();
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+        const canExecute = await checkUserPermission(db, actor.id, 'license.execute');
+        if (!canExecute && !isAdmin) {
+            throw new Error('Bạn không có quyền kích hoạt / đăng ký Key cho khách (license.execute)!');
+        }
+
+        // IT Member chỉ được kích hoạt cho yêu cầu của mình
+        if (!isAdmin && String(reqDoc.assignedMemberId) !== String(actor.id)) {
+            throw new Error('Bạn không phải nhân sự được giao phụ trách yêu cầu này!');
+        }
+
+        if (reqDoc.status !== 'KEY_ALLOCATED') {
+            throw new Error(`Yêu cầu đang ở trạng thái ${reqDoc.status}, không thể kích hoạt!`);
+        }
+
+        const now = new Date();
+
+        // Cập nhật Key trong Pool sang 'Active'
+        if (reqDoc.digitalAssetId && reqDoc.allocatedKeyId) {
+            await digitalAssets.updateOne(
+                { _id: reqDoc.digitalAssetId, 'keyPool.keyId': reqDoc.allocatedKeyId },
+                {
+                    $set: {
+                        'keyPool.$.status': 'Active',
+                        'keyPool.$.activatedAt': now,
+                        updatedAt: now,
+                    },
+                }
+            );
+        }
+
+        // Cập nhật Kanban Card hoàn thành
+        if (reqDoc.kanbanCardId) {
+            await kanbanCards.updateOne(
+                { _id: reqDoc.kanbanCardId },
+                {
+                    $set: {
+                        isCompleted: true,
+                        completedAt: now,
+                        updatedAt: now,
+                    },
+                }
+            );
+        }
+
+        // Cập nhật License Request
+        await licenseRequests.updateOne(
+            { _id: rId },
+            {
+                $set: {
+                    status: 'ACTIVE',
+                    activatedAt: now,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        await audit({
+            assetId: reqDoc.digitalAssetId,
+            action: 'LICENSE_ACTIVATED',
+            actorId: actor.id,
+            actorName: actor.name,
+            targetUserId: reqDoc.customerId,
+            targetUserName: reqDoc.customerName,
+            metadata: { code: reqDoc.code, licenseName: reqDoc.licenseName },
+        });
+
+        return {
+            success: true,
+            status: 'ACTIVE',
+            activatedAt: now,
+        };
+    }
+
+    /**
+     * 10. Thu hồi Key về Pool (Returned -> Available)
+     * Độc quyền Admin: thu hồi Key đang ở trạng thái 'Allocated' từ tay IT Member để trả về lại kho.
+     */
+    async function returnKeyToPool(requestId, actor, reason = '') {
+        const role = (actor.role || '').toUpperCase();
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+        const canRevoke = await checkUserPermission(db, actor.id, 'license.renew_revoke');
+        if (!canRevoke && !isAdmin) {
+            throw new Error('Bạn không có quyền thu hồi / gia hạn License (license.renew_revoke)!');
+        }
+
+        const rId = toId(requestId);
+        if (!rId) throw new Error('requestId không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
+
+        if (!reqDoc.allocatedKeyId || !reqDoc.digitalAssetId) {
+            throw new Error('Yêu cầu này chưa được cấp Key từ Pool!');
+        }
+
+        const now = new Date();
+
+        // Trả Key trong Pool về 'Available'
+        await digitalAssets.updateOne(
+            { _id: reqDoc.digitalAssetId, 'keyPool.keyId': reqDoc.allocatedKeyId },
+            {
+                $set: {
+                    'keyPool.$.status': 'Available',
+                    'keyPool.$.assignedToMemberId': null,
+                    'keyPool.$.assignedToMemberName': null,
+                    'keyPool.$.customerId': null,
+                    'keyPool.$.customerName': null,
+                    'keyPool.$.allocatedAt': null,
+                    'keyPool.$.note': `Đã thu hồi về Pool lúc ${now.toLocaleDateString('vi-VN')}. Lý do: ${reason}`,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Cập nhật Request sang 'RETURNED'
+        await licenseRequests.updateOne(
+            { _id: rId },
+            {
+                $set: {
+                    status: 'RETURNED',
+                    allocatedKeyId: null,
+                    allocatedKeyMasked: null,
+                    note: `${reqDoc.note || ''}\n[Admin thu hồi về Pool]: ${reason}`.trim(),
+                    updatedAt: now,
+                },
+            }
+        );
+
+        // Báo cho IT Member biết
+        if (reqDoc.assignedMemberId) {
+            notifyUser(reqDoc.assignedMemberId, 'key_returned_notice', {
+                title: 'Admin đã thu hồi Key đã cấp về kho Pool',
+                requestId: String(rId),
+                code: reqDoc.code,
+                reason,
+            });
+        }
+
+        await audit({
+            assetId: reqDoc.digitalAssetId,
+            action: 'KEY_RETURNED_TO_POOL',
+            actorId: actor.id,
+            actorName: actor.name,
+            metadata: { requestId: String(rId), reason },
+        });
+
+        return {
+            success: true,
+            status: 'RETURNED',
+        };
+    }
+
+    /**
+     * 11. Giải mã xem Key thật (IT Member phụ trách hoặc Admin)
+     */
+    async function revealRequestKey(requestId, actor) {
+        const rId = toId(requestId);
+        if (!rId) throw new Error('requestId không hợp lệ');
+
+        const reqDoc = await licenseRequests.findOne({ _id: rId });
+        if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
+
+        const role = (actor.role || '').toUpperCase();
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+
+        // Chỉ Admin hoặc IT Member được giao mới được xem
+        if (!isAdmin && String(reqDoc.assignedMemberId) !== String(actor.id)) {
+            throw new Error('Bạn không có quyền xem Key của yêu cầu này!');
+        }
+
+        if (!reqDoc.digitalAssetId || !reqDoc.allocatedKeyId) {
+            throw new Error('Chưa có Key được cấp cho yêu cầu này!');
+        }
+
+        const asset = await digitalAssets.findOne({ _id: reqDoc.digitalAssetId });
+        if (!asset) throw new Error('Không tìm thấy tài sản trong kho');
+
+        const keyItem = (asset.keyPool || []).find(
+            (k) => String(k.keyId) === String(reqDoc.allocatedKeyId)
+        );
+        if (!keyItem) throw new Error('Không tìm thấy Key trong Pool');
+
+        const rawKey = decrypt(keyItem.encryptedKey);
+
+        await audit({
+            assetId: reqDoc.digitalAssetId,
+            action: 'POOL_KEY_REVEALED',
+            actorId: actor.id,
+            actorName: actor.name,
+            metadata: { requestId: String(rId), code: reqDoc.code },
+        });
+
+        return {
+            key: rawKey,
+            masked: maskKey(rawKey),
+            licenseName: asset.name,
+        };
+    }
+
+    /**
+     * 12. Danh sách Yêu cầu License (Lọc theo Data Scope & Role)
+     */
+    async function getLicenseRequests(filter = {}, actor) {
+        const role = (actor.role || '').toUpperCase();
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+        const isCustomer = role === 'CUSTOMER' || actor.userType === 'CUSTOMER';
+
+        const { dataScope, isSuperAdmin } = await getUserEffectivePermissions(db, actor.id);
+
+        const q = {};
+
+        if (filter.status && filter.status !== 'ALL') {
+            q.status = filter.status;
+        }
+
+        if (filter.requestType && filter.requestType !== 'ALL') {
+            q.requestType = filter.requestType;
+        }
+
+        if (isCustomer) {
+            // Khách hàng chỉ xem của chính họ
+            const cust = await crmCustomers.findOne({
+                $or: [{ email: actor.email }, { 'contacts.email': actor.email }],
+            });
+            if (cust) q.customerId = cust._id;
+            else q.customerId = toId(actor.id);
+        } else if (!isSuperAdmin && !isAdmin && dataScope === 'ASSIGNED') {
+            // Data Scope: ASSIGNED (WHERE assignedMemberId = current_user_id)
+            q.$or = [
+                { assignedMemberId: toId(actor.id) },
+                { itLeadId: toId(actor.id) },
+                { createdBy: toId(actor.id) },
+            ];
+        }
+        // Admin và IT Lead (Data Scope DEPARTMENT/ALL) xem toàn bộ phòng ban / hệ thống
+
+        const rows = await licenseRequests.find(q).sort({ createdAt: -1 }).toArray();
+
+        return rows.map((r) => ({
+            id: String(r._id),
+            code: r.code,
+            customerId: String(r.customerId),
+            customerName: r.customerName,
+            customerCode: r.customerCode,
+            digitalAssetId: r.digitalAssetId ? String(r.digitalAssetId) : null,
+            licenseName: r.licenseName,
+            requestType: r.requestType,
+            status: r.status,
+            scenario: r.scenario,
+            assignedMemberId: r.assignedMemberId ? String(r.assignedMemberId) : null,
+            assignedMemberName: r.assignedMemberName,
+            assignedBy: r.assignedBy ? String(r.assignedBy) : null,
+            assignedByName: r.assignedByName,
+            assignedByRole: r.assignedByRole,
+            reassignHistory: r.reassignHistory || [],
+            allocatedKeyId: r.allocatedKeyId ? String(r.allocatedKeyId) : null,
+            allocatedKeyMasked: r.allocatedKeyMasked,
+            expiryDate: r.expiryDate,
+            activatedAt: r.activatedAt,
+            kanbanCardId: r.kanbanCardId ? String(r.kanbanCardId) : null,
+            calendarEventId: r.calendarEventId ? String(r.calendarEventId) : null,
+            note: r.note,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+        }));
+    }
+
+    return {
+        getPoolSummary,
+        getPoolKeys,
+        importKeysToPool,
+        createLicenseRequest,
+        assignMemberToRequest,
+        allocateKeyToRequest,
+        directDispatch,
+        reassignRequest,
+        activateLicense,
+        returnKeyToPool,
+        revealRequestKey,
+        getLicenseRequests,
+    };
+}
+
+module.exports = { poolLicenseService };

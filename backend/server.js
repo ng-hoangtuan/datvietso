@@ -23,7 +23,7 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const app = express();
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 
 const uploadDir = path.join(__dirname, 'uploads');
@@ -149,12 +149,26 @@ io.on('connection', (socket) => {
             .map((id) => new ObjectId(String(id)));
         if (objectIds.length === 0) return [];
 
+        // Kiểm tra xem user có phải Admin hay không (Admin toàn quyền trên mọi kênh phòng ban)
+        let isUserAdmin = false;
+        if (ObjectId.isValid(uid)) {
+            const u = await mongoDb.collection('users').findOne({ _id: new ObjectId(uid) }, { projection: { role: 1 } });
+            if (u && ['SUPER_ADMIN', 'ADMIN'].includes(u.role)) isUserAdmin = true;
+        }
+
+        const query = isUserAdmin
+            ? {
+                _id: { $in: objectIds },
+                $or: [
+                    { channelType: { $in: ['department', 'general', 'customer_support'] } },
+                    { 'members.userId': uid },
+                ],
+            }
+            : { _id: { $in: objectIds }, 'members.userId': uid };
+
         // Một query cho cả danh sách phòng, không phải mỗi phòng một query
         const allowed = await mongoDb.collection('conversations')
-            .find(
-                { _id: { $in: objectIds }, 'members.userId': uid },
-                { projection: { _id: 1 } },
-            )
+            .find(query, { projection: { _id: 1 } })
             .toArray();
 
         for (const c of allowed) socket.join(String(c._id));
@@ -418,18 +432,22 @@ async function start() {
     });
 
     app.use('/api/auth', require('./routes/auth')(mongoDb));
+    app.use('/api/permissions', require('./routes/permission')(mongoDb, io));
 
     // Phân hệ tài sản: ba nhóm URL theo đặc tả mục 5.1
     //   /api/assets       kho thiết bị + kho bản quyền
     //   /api/assignments  phiếu cấp phát / thu hồi
     //   /api/employees    offboarding theo nhân sự
-    app.use('/api/assets', require('./routes/assets')(mongoDb));
+    app.use('/api/assets', require('./routes/assets')(mongoDb, io));
     app.use('/api/assignments', require('./routes/assignments')(mongoDb, io));
     app.use('/api/employees', require('./routes/employees')(mongoDb, io));
 
     chatRoutes = require('./routes/chat')(mongoDb, io);
     chat = chatRoutes.chat; // cùng một tầng nghiệp vụ cho REST và socket
     app.use('/api/chat', chatRoutes);
+
+    app.use('/api/calendar', require('./routes/calendar')(mongoDb, io));
+    app.use('/api/crm', require('./routes/crm')(mongoDb, io));
 
     // Luồng 6: quét hạn bản quyền và phiếu chờ kích hoạt, 08:00 mỗi sáng
     assetMonitor = scheduleAssetMonitor(mongoDb, io, { hour: Number(process.env.ASSET_CRON_HOUR || 8) });

@@ -40,11 +40,12 @@ const SEED_USERNAMES = {
   tuan: 'tuan.dev',
   hoa: 'hoa.sales',
   lan: 'lan.hr',
+  customer: 'kh.saomai',
 };
 
 /**
  * @param {object} [opts]
- * @param {object} [opts.userIds] _id CÓ SẴN của 4 user, dạng { admin, tuan, hoa, lan }.
+ * @param {object} [opts.userIds] _id CÓ SẴN của 5 user, dạng { admin, tuan, hoa, lan, customer }.
  *   Bắt buộc truyền khi nạp một phần mà KHÔNG nạp lại `users`: mặc định hàm này
  *   sinh ObjectId mới mỗi lần chạy, nên nếu cứ để mặc định thì conversations và
  *   messages sẽ trỏ vào user không tồn tại — đăng nhập vào sẽ không thấy phòng nào.
@@ -57,7 +58,7 @@ function buildSeed(opts = {}) {
   const id = {
     dept: { BGD: oid(), TECH: oid(), SALES: oid(), HR: oid() },
     pos: { CEO: oid(), TECH_LEAD: oid(), SENIOR_DEV: oid(), SALES_LEAD: oid(), HR_LEAD: oid() },
-    user: userIds || { admin: oid(), tuan: oid(), hoa: oid(), lan: oid() },
+    user: userIds || { admin: oid(), tuan: oid(), hoa: oid(), lan: oid(), customer: oid() },
     phys: { laptopTuan: oid(), laptopHoa: oid(), laptopKho: oid(), manHinh: oid(), dienThoai: oid() },
     dig: {
       m365Tenant: oid(), m365Basic: oid(), m365Standard: oid(),
@@ -79,33 +80,74 @@ function buildSeed(opts = {}) {
       asgLaptopHoa: oid(), asgM365Hoa: oid(), asgFigmaHoa: oid(),
       asgM365Admin: oid(), asgCanvaLan: oid(), asgManHinhLanCu: oid(),
     },
-    conv: { company: oid(), techProject: oid(), adminTuan: oid(), tuanHoa: oid() },
+    conv: {
+      company: oid(),
+      deptTech: oid(),
+      deptSales: oid(),
+      deptHr: oid(),
+      deptLead: oid(),
+      customerSupport: oid(),
+      techProject: oid(),
+      adminTuan: oid(),
+      tuanHoa: oid(),
+    },
     board: oid(),
     col: { todo: oid(), doing: oid(), review: oid(), done: oid() },
     tag: { backend: oid(), uiux: oid(), high: oid(), database: oid() },
     card: { schema: oid(), kanbanUi: oid(), socket: oid() },
     calCat: { internal: oid(), customer: oid(), deadline: oid(), event: oid() },
-    customer: { saomai: oid(), angiaphat: oid() },
-    deal: { erp: oid(), assetCrm: oid() },
+    customer: {
+      saomai: oid(),
+      angiaphat: oid(),
+      vietachau: oid(),
+      thinhdat: oid(),
+      vineco: oid(),
+      daiduongxanh: oid(),
+      tamtri: oid(),
+    },
+    deal: {
+      erp: oid(),
+      assetCrm: oid(),
+      m365: oid(),
+      pharma: oid(),
+      iam: oid(),
+      sslHsm: oid(),
+      posSync: oid(),
+      pacs: oid(),
+    },
   };
 
   // Trong hệ chat, userId là hex của users._id ở dạng CHUỖI (bảng gốc dùng
   // VARCHAR(100)). Xem ghi chú ở schema.js.
   const chatId = (k) => id.user[k].toHexString();
 
-  /** Tên và email 4 nhân sự mẫu — dùng lại ở cả phần tài sản lẫn phần chat. */
+  /** Tên và email 5 nhân sự / khách hàng mẫu */
   const WHO = {
     admin: { name: 'Nguyễn Quản Trị', seed: 'Admin' },
     tuan: { name: 'Trần Anh Tuấn', seed: 'Tuan' },
     hoa: { name: 'Lê Thị Mai Hoa', seed: 'Hoa' },
     lan: { name: 'Phạm Ngọc Lan', seed: 'Lan' },
+    customer: { name: 'Nguyễn Văn Nam (Sao Mai)', seed: 'CustomerSaoMai' },
   };
   const EMAIL = {
     admin: 'admin@datvietso.vn',
     tuan: 'tuan.tech@datvietso.vn',
     hoa: 'hoa.sales@datvietso.vn',
     lan: 'lan.hr@datvietso.vn',
+    customer: 'contact@saomai.vn',
   };
+
+  // -------------------------------------------------------------------------
+  // 0. Danh mục nhãn phòng ban (Docs/chat.md mục 3.2)
+  // -------------------------------------------------------------------------
+  const departmentTags = [
+    { code: 'IT', name: 'Bộ Phận Kỹ Thuật (IT)', color: '#28C76F', description: 'Kỹ Thuật, CNTT, Phần Mềm & License' },
+    { code: 'BGD', name: 'Ban Giám Đốc', color: '#7367F0', description: 'Ban Lãnh Đạo & Điều Hành' },
+    { code: 'TECH', name: 'Khối Kỹ Thuật', color: '#28C76F', description: 'Kỹ Thuật, CNTT & Phần Mềm' },
+    { code: 'SALES', name: 'Khối Kinh Doanh', color: '#FF9F43', description: 'Kinh Doanh & Chăm Sóc Khách Hàng' },
+    { code: 'HR', name: 'Khối Nhân Sự', color: '#EA5455', description: 'Hành Chính & Nhân Sự' },
+    { code: 'LEAD', name: 'Ban Quản Lý', color: '#00CFE8', description: 'Cấp Quản Lý & Trưởng Bộ Phận' },
+  ].map((t) => ({ ...t, createdAt: now, updatedAt: now }));
 
   // -------------------------------------------------------------------------
   // 1. Phòng ban (BGD là gốc, 3 khối còn lại là con)
@@ -179,9 +221,11 @@ function buildSeed(opts = {}) {
     phone: u.phone,
     avatar: avatar(u.avatarSeed),
     role: u.role,
+    userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+    tags: u.tags || [],
     status: 'ACTIVE',
     lastLoginAt: null,
-    employee: {
+    employee: u.role === 'CUSTOMER' ? null : {
       employeeCode: u.code,
       departmentId: id.dept[u.dept],
       department: deptMeta[u.dept],
@@ -208,31 +252,40 @@ function buildSeed(opts = {}) {
   const users = [
     mkUser('admin', {
       username: 'admin', email: 'admin@datvietso.vn', fullName: 'Nguyễn Quản Trị',
-      phone: '0901234567', avatarSeed: 'Admin', role: 'SUPER_ADMIN',
+      phone: '0901234567', avatarSeed: 'Admin', role: 'SUPER_ADMIN', userType: 'INTERNAL',
+      tags: ['BGD', 'LEAD'],
       code: 'DVS-001', dept: 'BGD', pos: 'CEO', manager: null, gender: 'MALE',
       dob: '1988-05-15', idCard: '001088001234', joinDate: '2023-01-01',
       contract: 'INDEFINITE', salary: 50000000,
     }),
     mkUser('tuan', {
       username: 'tuan.dev', email: 'tuan.tech@datvietso.vn', fullName: 'Trần Anh Tuấn',
-      phone: '0912345678', avatarSeed: 'Tuan', role: 'EMPLOYEE',
+      phone: '0912345678', avatarSeed: 'Tuan', role: 'IT_LEAD', userType: 'INTERNAL',
+      tags: ['IT'],
       code: 'DVS-002', dept: 'TECH', pos: 'SENIOR_DEV', manager: 'admin', gender: 'MALE',
       dob: '1995-10-20', idCard: '001095002345', joinDate: '2023-06-01',
       contract: 'OFFICIAL_3Y', salary: 25000000,
     }),
     mkUser('hoa', {
       username: 'hoa.sales', email: 'hoa.sales@datvietso.vn', fullName: 'Lê Thị Mai Hoa',
-      phone: '0923456789', avatarSeed: 'Hoa', role: 'EMPLOYEE',
+      phone: '0923456789', avatarSeed: 'Hoa', role: 'EMPLOYEE', userType: 'INTERNAL',
+      tags: ['SALES'],
       code: 'DVS-003', dept: 'SALES', pos: 'SALES_LEAD', manager: 'admin', gender: 'FEMALE',
       dob: '1996-08-12', idCard: '001096003456', joinDate: '2023-08-15',
       contract: 'OFFICIAL_3Y', salary: 22000000,
     }),
     mkUser('lan', {
       username: 'lan.hr', email: 'lan.hr@datvietso.vn', fullName: 'Phạm Ngọc Lan',
-      phone: '0934567890', avatarSeed: 'Lan', role: 'HR_MANAGER',
+      phone: '0934567890', avatarSeed: 'Lan', role: 'HR_MANAGER', userType: 'INTERNAL',
+      tags: ['HR', 'LEAD'],
       code: 'DVS-004', dept: 'HR', pos: 'HR_LEAD', manager: 'admin', gender: 'FEMALE',
       dob: '1994-03-25', idCard: '001094004567', joinDate: '2023-03-10',
       contract: 'INDEFINITE', salary: 20000000,
+    }),
+    mkUser('customer', {
+      username: 'kh.saomai', email: 'contact@saomai.vn', fullName: 'Nguyễn Văn Nam (Sao Mai)',
+      phone: '0988776655', avatarSeed: 'CustomerSaoMai', role: 'CUSTOMER', userType: 'CUSTOMER',
+      tags: [],
     }),
   ];
 
@@ -678,6 +731,27 @@ function buildSeed(opts = {}) {
       member('hoa', WHO.hoa.name, WHO.hoa.seed, 'member', null),
       member('lan', WHO.lan.name, WHO.lan.seed, 'member', vn('2026-11-11T18:00:00')),
     ],
+    deptTech: [
+      member('admin', WHO.admin.name, WHO.admin.seed, 'admin', vn('2026-11-11T18:00:00')),
+      member('tuan', WHO.tuan.name, WHO.tuan.seed, 'owner', vn('2026-11-11T18:00:00')),
+    ],
+    deptSales: [
+      member('admin', WHO.admin.name, WHO.admin.seed, 'admin', vn('2026-11-11T18:00:00')),
+      member('hoa', WHO.hoa.name, WHO.hoa.seed, 'owner', vn('2026-11-11T18:00:00')),
+    ],
+    deptHr: [
+      member('admin', WHO.admin.name, WHO.admin.seed, 'admin', vn('2026-11-11T18:00:00')),
+      member('lan', WHO.lan.name, WHO.lan.seed, 'owner', vn('2026-11-11T18:00:00')),
+    ],
+    deptLead: [
+      member('admin', WHO.admin.name, WHO.admin.seed, 'owner', vn('2026-11-11T18:00:00')),
+      member('lan', WHO.lan.name, WHO.lan.seed, 'admin', vn('2026-11-11T18:00:00')),
+    ],
+    customerSupport: [
+      member('admin', WHO.admin.name, WHO.admin.seed, 'owner', vn('2026-11-11T18:00:00')),
+      member('hoa', WHO.hoa.name, WHO.hoa.seed, 'admin', vn('2026-11-11T18:00:00')),
+      member('customer', WHO.customer.name, WHO.customer.seed, 'member', vn('2026-11-11T18:00:00')),
+    ],
     techProject: [
       member('tuan', WHO.tuan.name, WHO.tuan.seed, 'owner', vn('2026-11-11T18:00:00')),
       member('admin', WHO.admin.name, WHO.admin.seed, 'admin', vn('2026-11-10T11:00:00')),
@@ -811,9 +885,11 @@ function buildSeed(opts = {}) {
     {
       _id: id.conv.company,
       type: 'group',
-      name: 'Đất Việt Số - Tổng Công Ty',
+      channelType: 'general',
+      departmentTag: null,
+      historyPolicy: 'ALL',
+      name: 'Đất Việt Số - Toàn Công Ty',
       avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=DatVietSo',
-      // Ghim theo từng người: chỉ admin ghim phòng này
       pinnedBy: [chatId('admin')],
       createdBy: chatId('admin'),
       members: convMembers.company,
@@ -821,8 +897,87 @@ function buildSeed(opts = {}) {
       ...convTimes(id.conv.company),
     },
     {
+      _id: id.conv.deptTech,
+      type: 'group',
+      channelType: 'department',
+      departmentTag: 'IT',
+      historyPolicy: 'ALL',
+      name: 'Kênh Kỹ Thuật (IT)',
+      avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=IT',
+      pinnedBy: [],
+      createdBy: chatId('admin'),
+      members: convMembers.deptTech,
+      lastMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      _id: id.conv.deptSales,
+      type: 'group',
+      channelType: 'department',
+      departmentTag: 'SALES',
+      historyPolicy: 'ALL',
+      name: 'Kênh Kinh Doanh & CRM',
+      avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=SALES',
+      pinnedBy: [],
+      createdBy: chatId('admin'),
+      members: convMembers.deptSales,
+      lastMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      _id: id.conv.deptHr,
+      type: 'group',
+      channelType: 'department',
+      departmentTag: 'HR',
+      historyPolicy: 'ALL',
+      name: 'Kênh Hành Chính & Nhân Sự',
+      avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=HR',
+      pinnedBy: [],
+      createdBy: chatId('admin'),
+      members: convMembers.deptHr,
+      lastMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      _id: id.conv.deptLead,
+      type: 'group',
+      channelType: 'department',
+      departmentTag: 'LEAD',
+      historyPolicy: 'ALL',
+      name: 'Kênh Ban Quản Lý & Điều Hành',
+      avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=LEAD',
+      pinnedBy: [],
+      createdBy: chatId('admin'),
+      members: convMembers.deptLead,
+      lastMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      _id: id.conv.customerSupport,
+      type: 'group',
+      channelType: 'customer_support',
+      departmentTag: null,
+      historyPolicy: 'ALL',
+      customerId: id.customer.saomai,
+      name: 'Hỗ Trợ KH - Sao Mai Corp',
+      avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=CustomerSupportSaoMai',
+      pinnedBy: [],
+      createdBy: chatId('admin'),
+      members: convMembers.customerSupport,
+      lastMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
       _id: id.conv.techProject,
       type: 'group',
+      channelType: 'group',
+      departmentTag: null,
+      historyPolicy: 'ALL',
       name: 'Dự án Chat Realtime',
       avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=ChatRealtime',
       pinnedBy: [chatId('tuan')],
@@ -834,6 +989,9 @@ function buildSeed(opts = {}) {
     {
       _id: id.conv.adminTuan,
       type: 'direct',
+      channelType: 'direct',
+      departmentTag: null,
+      historyPolicy: 'ALL',
       name: null, // chat 1-1 lấy tên người đối diện lúc đọc, không lưu cứng
       avatar: null,
       pinnedBy: [],
@@ -845,13 +1003,14 @@ function buildSeed(opts = {}) {
     {
       _id: id.conv.tuanHoa,
       type: 'direct',
+      channelType: 'direct',
+      departmentTag: null,
+      historyPolicy: 'ALL',
       name: null,
       avatar: null,
       pinnedBy: [],
       createdBy: chatId('tuan'),
       members: convMembers.tuanHoa,
-      // null: phòng mới mở, chưa ai gửi gì. Phía Hoa chưa thấy phòng này trong
-      // sidebar cho tới khi có tin đầu tiên (xem endpoint GET /conversations).
       lastMessage: null,
       createdAt: now,
       updatedAt: now,
@@ -992,59 +1151,186 @@ function buildSeed(opts = {}) {
     {
       _id: id.customer.saomai, code: 'KH-001',
       companyName: 'Tập Đoàn Công Nghệ Số Sao Mai', contactName: 'Ông Trần Quốc Tuấn',
-      email: 'contact@saomaitech.vn', phone: '02838999888', taxCode: '0315897645',
-      address: 'Tòa nhà Sao Mai, Q.1, TP.HCM', website: null,
-      industry: 'Công nghệ thông tin', customerType: 'ENTERPRISE', customerTier: 'VIP',
-      assignedTo: id.user.hoa, status: 'ACTIVE', contacts: [],
+      email: 'tuantran@saomai-tech.vn', phone: '0912345678', taxCode: '0101234567',
+      address: 'Tầng 18, Keangnam Landmark 72, Nam Từ Liêm, Hà Nội', website: 'https://saomai-tech.vn',
+      industry: 'Công nghệ thông tin & Viễn thông', customerType: 'ENTERPRISE', customerTier: 'VIP',
+      assignedTo: id.user.hoa, status: 'ACTIVE',
+      contacts: [
+        { _id: oid(), fullName: 'Trần Quốc Tuấn', position: 'Giám đốc Công nghệ (CTO)', phone: '0912345678', email: 'tuantran@saomai-tech.vn', isPrimary: true },
+        { _id: oid(), fullName: 'Nguyễn Thị Hương', position: 'Trưởng phòng Mua hàng', phone: '0987654321', email: 'huong.nguyen@saomai-tech.vn', isPrimary: false },
+      ],
     },
     {
       _id: id.customer.angiaphat, code: 'KH-002',
-      companyName: 'Công Ty CP Bất Động Sản An Gia Phát', contactName: 'Bà Vũ Minh Châu',
-      email: 'chau.vu@angiaphat.vn', phone: '02437666555', taxCode: '0108992341',
-      address: 'Thanh Xuân, Hà Nội', website: null,
-      industry: 'Bất động sản', customerType: 'ENTERPRISE', customerTier: 'GOLD',
-      assignedTo: id.user.hoa, status: 'ACTIVE', contacts: [],
+      companyName: 'Bất Động Sản An Gia Phát', contactName: 'Bà Lê Thúy Hằng',
+      email: 'hang.le@angiaphatland.com.vn', phone: '0903456789', taxCode: '0309876543',
+      address: 'Số 88 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh', website: 'https://angiaphatland.com.vn',
+      industry: 'Bất động sản & Xây dựng', customerType: 'ENTERPRISE', customerTier: 'GOLD',
+      assignedTo: id.user.hoa, status: 'ACTIVE',
+      contacts: [
+        { _id: oid(), fullName: 'Lê Thúy Hằng', position: 'Phó Tổng Giám Đốc', phone: '0903456789', email: 'hang.le@angiaphatland.com.vn', isPrimary: true },
+        { _id: oid(), fullName: 'Phạm Văn Long', position: 'Trưởng phòng IT', phone: '0933445566', email: 'long.pham@angiaphatland.com.vn', isPrimary: false },
+      ],
+    },
+    {
+      _id: id.customer.vietachau, code: 'KH-003',
+      companyName: 'Công Ty Cổ Phần Dược Phẩm Việt Á Châu', contactName: 'Dược sĩ Hoàng Minh Đức',
+      email: 'duc.hoang@vietachau-pharma.com', phone: '0978112233', taxCode: '0108992211',
+      address: 'Khu Công Nghiệp Tân Bình, Tân Phú, TP. Hồ Chí Minh', website: 'https://vietachau-pharma.com',
+      industry: 'Y tế & Dược phẩm', customerType: 'SME', customerTier: 'SILVER',
+      assignedTo: id.user.tuan, status: 'PROSPECT',
+      contacts: [
+        { _id: oid(), fullName: 'Hoàng Minh Đức', position: 'Trưởng Ban Dự Án Số Hóa', phone: '0978112233', email: 'duc.hoang@vietachau-pharma.com', isPrimary: true },
+      ],
+    },
+    {
+      _id: id.customer.thinhdat, code: 'KH-004',
+      companyName: 'Ngân Hàng TMCP Việt Nam Thịnh Đạt', contactName: 'Ông Phạm Hải Long',
+      email: 'long.pham@thinhdatbank.com.vn', phone: '0989667788', taxCode: '0100112233',
+      address: 'Tháp Tài chính Bitexco, Số 2 Hải Triều, Bến Nghé, Quận 1, TP. HCM', website: 'https://thinhdatbank.com.vn',
+      industry: 'Tài chính - Ngân hàng', customerType: 'ENTERPRISE', customerTier: 'VIP',
+      assignedTo: id.user.hoa, status: 'ACTIVE',
+      contacts: [
+        { _id: oid(), fullName: 'Phạm Hải Long', position: 'Giám đốc Khối CNTT', phone: '0989667788', email: 'long.pham@thinhdatbank.com.vn', isPrimary: true },
+        { _id: oid(), fullName: 'Vũ Thùy Linh', position: 'Chuyên viên An toàn thông tin', phone: '0912889900', email: 'linh.vu@thinhdatbank.com.vn', isPrimary: false },
+      ],
+    },
+    {
+      _id: id.customer.vineco, code: 'KH-005',
+      companyName: 'Chuỗi Bán Lẻ Thực Phẩm Sạch VinEco Mart', contactName: 'Bà Đặng Kim Oanh',
+      email: 'oanh.dang@vinecomart.vn', phone: '0934112244', taxCode: '0312456789',
+      address: 'Số 12 Khu Đô Thị Sala, TP. Thủ Đức, TP. Hồ Chí Minh', website: 'https://vinecomart.vn',
+      industry: 'Bán lẻ & Chuỗi siêu thị', customerType: 'ENTERPRISE', customerTier: 'GOLD',
+      assignedTo: id.user.tuan, status: 'ACTIVE',
+      contacts: [
+        { _id: oid(), fullName: 'Đặng Kim Oanh', position: 'Giám đốc Vận hành chuỗi', phone: '0934112244', email: 'oanh.dang@vinecomart.vn', isPrimary: true },
+        { _id: oid(), fullName: 'Trần Minh Quân', position: 'Trưởng phòng Chuỗi cung ứng', phone: '0977223355', email: 'quan.tran@vinecomart.vn', isPrimary: false },
+      ],
+    },
+    {
+      _id: id.customer.daiduongxanh, code: 'KH-006',
+      companyName: 'Logistics Toàn Cầu Đại Dương Xanh', contactName: 'Ông Nguyễn Văn Bình',
+      email: 'binh.nguyen@bluesealogistics.vn', phone: '0909556677', taxCode: '0201334455',
+      address: 'Tòa nhà Green Port, Đường Lê Thánh Tông, Ngô Quyền, Hải Phòng', website: 'https://bluesealogistics.vn',
+      industry: 'Vận tải & Logistics', customerType: 'SME', customerTier: 'SILVER',
+      assignedTo: id.user.hoa, status: 'PROSPECT',
+      contacts: [
+        { _id: oid(), fullName: 'Nguyễn Văn Bình', position: 'Giám đốc Điều hành', phone: '0909556677', email: 'binh.nguyen@bluesealogistics.vn', isPrimary: true },
+      ],
+    },
+    {
+      _id: id.customer.tamtri, code: 'KH-007',
+      companyName: 'Bệnh Viện Đa Khoa Quốc Tế Tâm Trí', contactName: 'BS. CKII Vũ Mai Anh',
+      email: 'maianh.vu@tamtri-hospital.vn', phone: '0918223344', taxCode: '0304556677',
+      address: '178 Trần Hưng Đạo, Quận 5, TP. Hồ Chí Minh', website: 'https://tamtri-hospital.vn',
+      industry: 'Y tế & Bệnh viện', customerType: 'ENTERPRISE', customerTier: 'VIP',
+      assignedTo: id.user.admin, status: 'ACTIVE',
+      contacts: [
+        { _id: oid(), fullName: 'Vũ Mai Anh', position: 'Trưởng Ban Trang Thiết Bị Y Tế', phone: '0918223344', email: 'maianh.vu@tamtri-hospital.vn', isPrimary: true },
+      ],
     },
   ].map((c) => ({ ...c, createdAt: now, updatedAt: now }));
 
   const crmDeals = [
     {
       _id: id.deal.erp, customerId: id.customer.saomai, leadId: null,
-      dealName: 'Hợp Đồng Cung Cấp Nền Tảng DatVietSo ERP',
-      dealValue: money(450000000), currency: 'VND', pipelineStage: 'NEGOTIATION',
+      dealName: 'Hợp Đồng Cung Cấp Nền Tảng DatVietSo ERP Toàn Doanh Nghiệp',
+      dealValue: money(350000000), currency: 'VND', pipelineStage: 'NEGOTIATION',
       probability: 80, expectedCloseDate: day('2026-11-30'), actualCloseDate: null,
       assignedTo: id.user.hoa, lostReason: null,
       note: 'Khách hàng đã duyệt demo, đang chốt điều khoản thanh toán',
     },
     {
-      _id: id.deal.assetCrm, customerId: id.customer.angiaphat, leadId: null,
-      dealName: 'Phần Mềm Quản Lý Tài Sản & Chăm Sóc Khách Hàng',
-      dealValue: money(180000000), currency: 'VND', pipelineStage: 'PROPOSAL',
-      probability: 50, expectedCloseDate: day('2026-12-15'), actualCloseDate: null,
+      _id: id.deal.m365, customerId: id.customer.saomai, leadId: null,
+      dealName: 'Gia hạn License Pool Microsoft 365 E5 (200 Users)',
+      dealValue: money(240000000), currency: 'VND', pipelineStage: 'PROPOSAL',
+      probability: 70, expectedCloseDate: day('2026-12-10'), actualCloseDate: null,
       assignedTo: id.user.hoa, lostReason: null,
-      note: 'Đang gửi bảng báo giá chi tiết và lộ trình triển khai',
+      note: 'Báo giá gói Enterprise bảo mật nâng cao',
+    },
+    {
+      _id: id.deal.assetCrm, customerId: id.customer.angiaphat, leadId: null,
+      dealName: 'Gói Bản Quyền License Windows Server & Máy Trạm (50 Users)',
+      dealValue: money(180000000), currency: 'VND', pipelineStage: 'PROPOSAL',
+      probability: 60, expectedCloseDate: day('2026-12-15'), actualCloseDate: null,
+      assignedTo: id.user.hoa, lostReason: null,
+      note: 'Khách hàng yêu cầu kiểm tra kỹ xuất xứ bản quyền và chính sách bảo hành',
+    },
+    {
+      _id: id.deal.pharma, customerId: id.customer.vietachau, leadId: null,
+      dealName: 'Phần Mềm Quản Lý Tồn Kho & Chuỗi Cung Ứng Dược',
+      dealValue: money(120000000), currency: 'VND', pipelineStage: 'DISCOVERY',
+      probability: 40, expectedCloseDate: day('2026-12-25'), actualCloseDate: null,
+      assignedTo: id.user.tuan, lostReason: null,
+      note: 'Đang gửi tài liệu khảo sát yêu cầu đặc thù ngành dược phẩm',
+    },
+    {
+      _id: id.deal.iam, customerId: id.customer.thinhdat, leadId: null,
+      dealName: 'Triển Khai Hệ Thống Giám Sát Bản Quyền & Định Danh IAM Cấp Ngân Hàng',
+      dealValue: money(850000000), currency: 'VND', pipelineStage: 'NEGOTIATION',
+      probability: 85, expectedCloseDate: day('2026-12-05'), actualCloseDate: null,
+      assignedTo: id.user.hoa, lostReason: null,
+      note: 'Hồ sơ pháp lý và kiểm toán bảo mật đã được Hội đồng công nghệ thông qua',
+    },
+    {
+      _id: id.deal.sslHsm, customerId: id.customer.thinhdat, leadId: null,
+      dealName: 'Gói Chứng Chỉ SSL EV & HSM Bảo Mật Cao Cấp',
+      dealValue: money(190000000), currency: 'VND', pipelineStage: 'WON',
+      probability: 100, expectedCloseDate: day('2026-11-15'), actualCloseDate: day('2026-11-15'),
+      assignedTo: id.user.hoa, lostReason: null,
+      note: 'Đã hoàn tất thanh toán đợt 1',
+    },
+    {
+      _id: id.deal.posSync, customerId: id.customer.vineco, leadId: null,
+      dealName: 'Hợp Đồng Cung Cấp License Máy POS & Đồng Bộ Dữ Liệu Thời Gian Thực',
+      dealValue: money(270000000), currency: 'VND', pipelineStage: 'WON',
+      probability: 100, expectedCloseDate: day('2026-11-10'), actualCloseDate: day('2026-11-10'),
+      assignedTo: id.user.tuan, lostReason: null,
+      note: 'Bàn giao 35 bộ key bản quyền hệ thống siêu thị',
+    },
+    {
+      _id: id.deal.pacs, customerId: id.customer.tamtri, leadId: null,
+      dealName: 'Hệ Thống Lưu Trữ Hình Ảnh Y Khoa PACS & Bàn Giao Thiết Bị Số',
+      dealValue: money(420000000), currency: 'VND', pipelineStage: 'PROPOSAL',
+      probability: 65, expectedCloseDate: day('2026-12-20'), actualCloseDate: null,
+      assignedTo: id.user.admin, lostReason: null,
+      note: 'Chờ duyệt ngân sách trang thiết bị bệnh viện quý mới',
     },
   ].map((d) => ({ ...d, createdAt: now, updatedAt: now }));
 
   const crmActivities = [
     {
       customerId: id.customer.saomai, dealId: id.deal.erp, leadId: null,
-      activityType: 'MEETING', title: 'Họp thống nhất bảng điều khoản hợp đồng',
-      description: 'Đàm phán lịch thanh toán và thời hạn bàn giao bản quyền',
-      scheduledAt: vn('2026-11-08T14:00:00'), completedAt: null,
+      activityType: 'MEETING', title: 'Họp thống nhất tiến độ triển khai ERP với CTO Trần Quốc Tuấn',
+      description: 'Đôi bên thống nhất bắt đầu giai đoạn 1 từ ngày 01 tháng sau',
+      scheduledAt: vn('2026-11-08T14:00:00'), completedAt: vn('2026-11-08T16:00:00'),
       performedBy: id.user.hoa, status: 'COMPLETED',
     },
     {
       customerId: id.customer.angiaphat, dealId: id.deal.assetCrm, leadId: null,
-      activityType: 'CALL', title: 'Gọi điện tư vấn phân hệ Quản lý tài sản',
-      description: 'Khách hàng rất quan tâm đến tính năng phân bổ tài sản vật lý & bản quyền số',
-      scheduledAt: vn('2026-11-09T10:00:00'), completedAt: null,
+      activityType: 'CALL', title: 'Tư vấn lựa chọn gói License Pool phù hợp quy mô doanh nghiệp',
+      description: 'Khách hàng dự định nâng cấp thêm 20 máy trạm vào quý tới',
+      scheduledAt: vn('2026-11-09T10:00:00'), completedAt: vn('2026-11-09T10:30:00'),
       performedBy: id.user.hoa, status: 'COMPLETED',
+    },
+    {
+      customerId: id.customer.thinhdat, dealId: id.deal.iam, leadId: null,
+      activityType: 'MEETING', title: 'Thuyết trình giải pháp Quản trị danh tính IAM với Khối CNTT Ngân Hàng',
+      description: 'Hội đồng công nghệ đánh giá cao tính năng phân quyền linh động PBAC',
+      scheduledAt: vn('2026-11-10T09:00:00'), completedAt: vn('2026-11-10T11:30:00'),
+      performedBy: id.user.hoa, status: 'COMPLETED',
+    },
+    {
+      customerId: id.customer.vineco, dealId: id.deal.posSync, leadId: null,
+      activityType: 'NOTE', title: 'Khách hàng hoàn tất thanh toán hợp đồng License đợt 1',
+      description: 'Kế toán đã nhận đủ 270.000.000 ₫ từ VinEco Mart',
+      scheduledAt: null, completedAt: now,
+      performedBy: id.user.tuan, status: 'COMPLETED',
     },
   ].map((a) => ({ ...a, createdAt: now, updatedAt: now }));
 
   return {
-    departments, positions, users,
+    departments, positions, users, departmentTags,
     physicalAssets, digitalAssets, assetAssignments,
     conversations, messages, kanbanBoards, kanbanCards,
     calendarCategories, calendarEvents, crmCustomers, crmDeals, crmActivities,

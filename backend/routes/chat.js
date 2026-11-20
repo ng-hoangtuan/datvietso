@@ -1,6 +1,7 @@
 const express = require('express');
 const { ObjectId } = require('mongodb');
 const { getClient } = require('../db/mongo');
+const { checkUserPermission } = require('../services/permission');
 const {
     chatService,
     toApiMessage,
@@ -68,6 +69,19 @@ module.exports = function (db, io) {
             notFound(res);
             return null;
         }
+
+        // Admin có toàn quyền quản trị trên mọi phòng ban / nhóm
+        let isSysAdmin = false;
+        if (ObjectId.isValid(requesterUserId)) {
+            const u = await users.findOne({ _id: new ObjectId(requesterUserId) });
+            if (u && ['SUPER_ADMIN', 'ADMIN'].includes(u.role)) {
+                isSysAdmin = true;
+            }
+        }
+        if (isSysAdmin) {
+            return { conv, me: me || { userId: String(requesterUserId), userName: 'Quản trị viên', role: 'admin' } };
+        }
+
         if (!me) {
             res.status(403).json({ error: 'Bạn không phải thành viên của cuộc trò chuyện này!' });
             return null;
@@ -109,19 +123,121 @@ module.exports = function (db, io) {
 
             const uid = String(userId);
 
-            // Giữ nguyên luật hiển thị của bản cũ:
-            //  - group: luôn hiện
-            //  - direct: người khởi tạo luôn thấy (để soạn tin), người kia chỉ thấy
-            //    khi đã có ít nhất một tin chưa xóa
-            const docs = await conversations
-                .find({
-                    'members.userId': uid,
+            // Kiểm tra phân loại người dùng và vai trò (Docs/chat.md, permission.md)
+            let isCustomer = false;
+            let isAdmin = false;
+            let isIT = false;
+            let userTags = [];
+
+            let uDoc = null;
+            if (ObjectId.isValid(uid)) {
+                uDoc = await users.findOne({ _id: new ObjectId(uid) });
+                if (uDoc) {
+                    const role = (uDoc.role || '').toUpperCase();
+                    const userType = uDoc.userType || (role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL');
+                    isCustomer = userType === 'CUSTOMER' || role === 'CUSTOMER';
+                    isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+                    userTags = (uDoc.tags || []).map((t) => t.toUpperCase());
+                    isIT = ['IT', 'IT_LEAD', 'IT_MEMBER'].includes(role) || userTags.includes('IT') || userTags.includes('TECH');
+                }
+            }
+
+            // Quy tắc lọc kênh:
+            // 1. Admin: TOÀN QUYỀN xem tất cả phòng ban và kênh chung (yêu cầu của người dùng)
+            // 2. User có role IT: CHỈ XEM ĐƯỢC nhóm chat có tag là IT (hoặc TECH)
+            // 3. Khách hàng (CUSTOMER): Cách ly hoàn toàn khỏi kênh nội bộ
+            // 4. Nhân sự khác: Xem các kênh phòng ban có tag thuộc danh sách tags của họ
+            let filterQuery;
+            if (isAdmin) {
+                // Tự động đảm bảo Admin luôn có mặt trong members của mọi kênh phòng ban
+                await conversations.updateMany(
+                    {
+                        channelType: { $in: ['department', 'general'] },
+                        'members.userId': { $ne: uid },
+                    },
+                    {
+                        $push: {
+                            members: {
+                                userId: uid,
+                                userName: uDoc?.fullName || 'Quản trị viên',
+                                avatar: uDoc?.avatar || null,
+                                role: 'admin',
+                                joinedAt: new Date(),
+                                lastReadAt: new Date(),
+                            },
+                        },
+                    }
+                );
+
+                filterQuery = {
                     $or: [
-                        { type: 'group' },
+                        { channelType: 'department' },
+                        { channelType: 'general' },
+                        { channelType: 'customer_support' },
+                        {
+                            'members.userId': uid,
+                            $or: [
+                                { type: 'group' },
+                                { createdBy: uid },
+                                { lastMessage: { $ne: null } },
+                            ],
+                        },
+                    ],
+                };
+            } else if (isCustomer) {
+                filterQuery = {
+                    'members.userId': uid,
+                    channelType: { $in: ['customer_support', 'direct'] },
+                    $or: [
+                        { channelType: 'customer_support' },
                         { createdBy: uid },
                         { lastMessage: { $ne: null } },
                     ],
-                })
+                };
+            } else if (isIT) {
+                // User có role IT chỉ xem được nhóm chat có tag là IT (hoặc TECH), không xem kênh Chăm sóc khách hàng
+                filterQuery = {
+                    'members.userId': uid,
+                    $or: [
+                        { channelType: 'general' },
+                        {
+                            channelType: 'department',
+                            departmentTag: { $in: ['IT', 'TECH', 'it', 'tech'] },
+                        },
+                        { channelType: 'group' },
+                        {
+                            type: 'direct',
+                            $or: [
+                                { createdBy: uid },
+                                { lastMessage: { $ne: null } },
+                            ],
+                        },
+                    ],
+                };
+            } else {
+                filterQuery = {
+                    'members.userId': uid,
+                    $or: [
+                        { channelType: 'general' },
+                        {
+                            channelType: 'department',
+                            departmentTag: { $in: userTags },
+                        },
+                        { channelType: 'customer_support' },
+                        { channelType: 'group' },
+                        {
+                            type: 'direct',
+                            $or: [
+                                { createdBy: uid },
+                                { lastMessage: { $ne: null } },
+                            ],
+                        },
+                    ],
+                };
+            }
+
+            const docs = await conversations
+                .find(filterQuery)
                 .sort({ updatedAt: -1 })
                 .toArray();
 
@@ -156,11 +272,15 @@ module.exports = function (db, io) {
                 return {
                     id: String(conv._id),
                     type: conv.type,
+                    channelType: conv.channelType || (conv.type === 'direct' ? 'direct' : 'group'),
+                    departmentTag: conv.departmentTag || null,
+                    historyPolicy: conv.historyPolicy || 'ALL',
+                    customerId: conv.customerId ? String(conv.customerId) : null,
                     name,
                     avatar,
                     isGroup: conv.type === 'group',
                     isPinned: (conv.pinnedBy || []).includes(uid),
-                    myRole: me ? me.role : null,
+                    myRole: me ? me.role : (isAdmin ? 'admin' : null),
                     partnerId,
                     createdBy: conv.createdBy || null,
                     unreadCount: count.unread,
@@ -171,6 +291,7 @@ module.exports = function (db, io) {
                         name: m.userName,
                         avatar: m.avatar,
                         role: m.role,
+                        joinedAt: m.joinedAt || null,
                     })),
                     lastMessage: lm
                         ? {
@@ -195,19 +316,43 @@ module.exports = function (db, io) {
     });
 
     // -----------------------------------------------------------------------
-    // 2. GET /api/chat/messages/:conversationId?limit=50&before=<messageId>
+    // 2. GET /api/chat/messages/:conversationId?limit=50&before=<messageId>&userId=<userId>
     //
-    // Có phân trang: bản cũ trả về TOÀN BỘ tin của phòng, phòng chạy lâu là mỗi
-    // lần mở chat tải cả nghìn tin. `before` là _id của tin cũ nhất đang có trên
-    // client — ObjectId tăng dần theo thời gian nên so sánh `_id < before` đi đúng
-    // index ix_msg_conv_id, không cần OFFSET.
-    //
-    // Lấy theo thứ tự MỚI -> CŨ để cắt đúng N tin cuối, rồi đảo lại trước khi trả.
+    // Hỗ trợ chính sách xem lịch sử (historyPolicy: 'ALL' | 'FROM_JOINED' - Docs/chat.md 3.3).
+    // Nếu chính sách là 'FROM_JOINED', nhân sự mới chỉ xem được tin nhắn từ khi họ tham gia.
     // -----------------------------------------------------------------------
     router.get('/messages/:conversationId', async (req, res) => {
         try {
             const cid = toId(req.params.conversationId);
             if (!cid) return badId(res);
+
+            const conv = await conversations.findOne({ _id: cid });
+            if (!conv) return notFound(res);
+
+            const uid = req.query.userId ? String(req.query.userId) : null;
+            const me = uid ? (conv.members || []).find((m) => m.userId === uid) : null;
+
+            // Kiểm tra phân quyền truy cập
+            let isSysAdmin = false;
+            let isUserIT = false;
+            if (uid && ObjectId.isValid(uid)) {
+                const u = await users.findOne({ _id: new ObjectId(uid) }, { projection: { role: 1, tags: 1 } });
+                if (u) {
+                    const role = (u.role || '').toUpperCase();
+                    const tags = (u.tags || []).map((t) => t.toUpperCase());
+                    isSysAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+                    isUserIT = ['IT', 'IT_LEAD', 'IT_MEMBER'].includes(role) || tags.includes('IT') || tags.includes('TECH');
+                }
+            }
+
+            // IT không được xem kênh chăm sóc khách hàng
+            if (conv.channelType === 'customer_support' && isUserIT && !isSysAdmin) {
+                return res.status(403).json({ error: 'Nhân sự IT không có quyền truy cập kênh Chăm sóc khách hàng!' });
+            }
+
+            if (!me && !isSysAdmin && conv.channelType !== 'general') {
+                return res.status(403).json({ error: 'Bạn không phải thành viên của cuộc trò chuyện này!' });
+            }
 
             const limit = Math.min(
                 Math.max(parseInt(req.query.limit, 10) || PAGE_SIZE, 1),
@@ -216,6 +361,12 @@ module.exports = function (db, io) {
             const before = toId(req.query.before);
 
             const filter = { conversationId: cid };
+
+            // Áp dụng chính sách lịch sử tin nhắn FROM_JOINED (Docs/chat.md mục 3.3)
+            if (conv.historyPolicy === 'FROM_JOINED' && me && me.joinedAt) {
+                filter.createdAt = { $gte: new Date(me.joinedAt) };
+            }
+
             if (before) filter._id = { $lt: before };
 
             // Lấy thừa 1 tin để biết còn tin cũ hơn hay không, khỏi cần countDocuments
@@ -917,12 +1068,44 @@ module.exports = function (db, io) {
 
     // -----------------------------------------------------------------------
     // 14. GET /api/chat/contacts — danh bạ nhân sự
-    //     Bản MySQL JOIN 4 bảng (users + employees + departments + positions).
-    //     Sau khi gộp và denormalize snapshot, chỉ còn một find.
+    //     Cách ly hoàn toàn giữa Tài khoản Khách hàng và Nhân sự nội bộ (Docs/chat.md mục 3.3).
     // -----------------------------------------------------------------------
     router.get('/contacts', async (req, res) => {
         try {
-            const rows = await users.find({ status: 'ACTIVE' }).sort({ _id: 1 }).toArray();
+            const { userId } = req.query;
+            let requester = null;
+            if (userId && ObjectId.isValid(String(userId))) {
+                requester = await users.findOne({ _id: new ObjectId(String(userId)) });
+            }
+
+            const isCustomer = requester && (requester.userType === 'CUSTOMER' || requester.role === 'CUSTOMER');
+
+            let query = { status: 'ACTIVE' };
+            if (isCustomer) {
+                // Khách hàng: chỉ được thấy nhân sự trong kênh hỗ trợ hoặc ban quản trị
+                const customerConvs = await conversations.find({
+                    'members.userId': String(userId),
+                    channelType: 'customer_support',
+                }).toArray();
+
+                const allowedUserIds = new Set();
+                for (const c of customerConvs) {
+                    for (const m of c.members) {
+                        if (m.userId !== String(userId)) allowedUserIds.add(m.userId);
+                    }
+                }
+                const admins = await users.find({ role: { $in: ['SUPER_ADMIN', 'ADMIN'] } }).toArray();
+                for (const a of admins) allowedUserIds.add(String(a._id));
+
+                const oids = [...allowedUserIds].filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+                query._id = { $in: oids };
+            } else {
+                // Nhân sự nội bộ: mặc định chỉ thấy nhân sự nội bộ trong danh bạ tìm kiếm chung
+                query.role = { $ne: 'CUSTOMER' };
+                query.userType = { $ne: 'CUSTOMER' };
+            }
+
+            const rows = await users.find(query).sort({ _id: 1 }).toArray();
 
             res.json(rows.map((r) => ({
                 userId: r._id.toString(),
@@ -931,11 +1114,13 @@ module.exports = function (db, io) {
                 avatar: r.avatar
                     || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(r.fullName)}`,
                 role: r.role,
+                userType: r.userType || (r.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+                tags: r.tags || [],
                 employeeCode: r.employee ? r.employee.employeeCode : null,
                 department: (r.employee && r.employee.department && r.employee.department.name)
-                    || 'Phòng Kỹ Thuật',
+                    || (r.userType === 'CUSTOMER' || r.role === 'CUSTOMER' ? 'Khách hàng' : 'Phòng Kỹ Thuật'),
                 position: (r.employee && r.employee.position && r.employee.position.title)
-                    || 'Nhân sự',
+                    || (r.userType === 'CUSTOMER' || r.role === 'CUSTOMER' ? 'Đại diện Khách hàng' : 'Nhân sự'),
             })));
         } catch (err) {
             console.error('Error fetching chat contacts:', err);
@@ -971,9 +1156,7 @@ module.exports = function (db, io) {
                 return res.json({ conversationId: String(existing._id), isNew: false });
             }
 
-            // Tên và avatar lấy từ collection users. `me`/`other` là hex string nên
-            // phải đổi ngược về ObjectId để tra — đây là chỗ duy nhất trong file này
-            // cần chuyển đổi hai chiều.
+            // Tên và avatar lấy từ collection users.
             if (!ObjectId.isValid(me) || !ObjectId.isValid(other)) {
                 return res.status(400).json({ error: 'userId không hợp lệ' });
             }
@@ -989,6 +1172,10 @@ module.exports = function (db, io) {
             const doc = {
                 _id: new ObjectId(),
                 type: 'direct',
+                channelType: 'direct',
+                departmentTag: null,
+                historyPolicy: 'ALL',
+                customerId: null,
                 name: targetUser.fullName,
                 avatar: targetUser.avatar || null,
                 pinnedBy: [],
@@ -997,19 +1184,326 @@ module.exports = function (db, io) {
                     { userId: me, userName: currentUser.fullName, avatar: currentUser.avatar || null, role: 'member', joinedAt: now, lastReadAt: now },
                     { userId: other, userName: targetUser.fullName, avatar: targetUser.avatar || null, role: 'member', joinedAt: now, lastReadAt: null },
                 ],
-                // null cho tới khi có tin đầu tiên — chính điều kiện khiến người kia
-                // chưa nhìn thấy phòng trong danh sách (endpoint 1)
                 lastMessage: null,
                 createdAt: now,
                 updatedAt: now,
             };
             await conversations.insertOne(doc);
 
-            // Không phát sự kiện cho targetUser ở đây: chỉ khi có tin nhắn đầu tiên
-            // thì phòng mới xuất hiện bên phía họ.
             res.status(201).json({ conversationId: String(doc._id), isNew: true });
         } catch (err) {
             console.error('Error creating direct chat:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 16. GET /api/chat/tags — danh sách nhãn phòng ban (Docs/chat.md mục 3.2)
+    // -----------------------------------------------------------------------
+    router.get('/tags', async (req, res) => {
+        try {
+            const deptTags = db.collection('departmentTags');
+            const tags = await deptTags.find({}).sort({ code: 1 }).toArray();
+            res.json(tags.map((t) => ({
+                id: String(t._id),
+                code: t.code,
+                name: t.name,
+                color: t.color,
+                description: t.description || null,
+            })));
+        } catch (err) {
+            console.error('Error fetching department tags:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 17. POST /api/chat/tags — tạo nhãn phòng ban mới
+    // -----------------------------------------------------------------------
+    router.post('/tags', async (req, res) => {
+        try {
+            const { code, name, color, description, requesterUserId } = req.body;
+            if (!code || !name) {
+                return res.status(400).json({ error: 'Mã và tên nhãn không được để trống' });
+            }
+
+            if (requesterUserId && ObjectId.isValid(requesterUserId)) {
+                const reqUser = await users.findOne({ _id: new ObjectId(requesterUserId) });
+                if (reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(reqUser.role)) {
+                    return res.status(403).json({ error: 'Chỉ Quản trị viên mới có quyền tạo nhãn phòng ban!' });
+                }
+            }
+
+            const deptTags = db.collection('departmentTags');
+            const cleanCode = String(code).trim().toUpperCase();
+            const existing = await deptTags.findOne({ code: cleanCode });
+            if (existing) {
+                return res.status(400).json({ error: `Nhãn [${cleanCode}] đã tồn tại!` });
+            }
+
+            const now = new Date();
+            const doc = {
+                code: cleanCode,
+                name: String(name).trim(),
+                color: color || '#7367F0',
+                description: description ? String(description).trim() : null,
+                createdAt: now,
+                updatedAt: now,
+            };
+            const ins = await deptTags.insertOne(doc);
+
+            res.status(201).json({ id: String(ins.insertedId), ...doc });
+        } catch (err) {
+            console.error('Error creating department tag:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 18. PUT /api/chat/users/:userId/tags — đồng bộ nhãn phòng ban cho nhân sự
+    //     Tự động thêm vào / gỡ khỏi các kênh phòng ban tương ứng theo Real-time (Docs/chat.md mục 3.3).
+    // -----------------------------------------------------------------------
+    router.put('/users/:userId/tags', async (req, res) => {
+        try {
+            const { userId } = req.params;
+            const { tags, requesterUserId } = req.body;
+            if (!ObjectId.isValid(userId)) {
+                return res.status(400).json({ error: 'userId không hợp lệ' });
+            }
+            if (!Array.isArray(tags)) {
+                return res.status(400).json({ error: 'tags phải là danh sách chuỗi mã nhãn' });
+            }
+
+            if (requesterUserId && ObjectId.isValid(requesterUserId)) {
+                const reqUser = await users.findOne({ _id: new ObjectId(requesterUserId) });
+                const canManageTag = await checkUserPermission(db, requesterUserId, 'chat.manage_tag');
+                if (!canManageTag && reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(reqUser.role)) {
+                    return res.status(403).json({ error: 'Bạn không có quyền quản lý Tag phòng ban (chat.manage_tag)!' });
+                }
+            }
+
+            const targetUser = await users.findOne({ _id: new ObjectId(userId) });
+            if (!targetUser) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
+
+            const oldTags = targetUser.tags || [];
+            const cleanTags = tags.map((t) => String(t).trim().toUpperCase()).filter(Boolean);
+
+            await users.updateOne(
+                { _id: new ObjectId(userId) },
+                { $set: { tags: cleanTags, updatedAt: new Date() } },
+            );
+
+            const uid = String(userId);
+            const now = new Date();
+            const addedChannels = [];
+            const removedChannels = [];
+
+            // Tìm tất cả kênh phòng ban
+            const deptChannels = await conversations.find({ channelType: 'department' }).toArray();
+
+            for (const channel of deptChannels) {
+                const tag = channel.departmentTag;
+                if (!tag) continue;
+
+                const hasTag = cleanTags.includes(tag);
+                const isMember = (channel.members || []).some((m) => m.userId === uid);
+
+                if (hasTag && !isMember) {
+                    // Thêm nhân sự vào kênh phòng ban
+                    const newMember = {
+                        userId: uid,
+                        userName: targetUser.fullName,
+                        avatar: targetUser.avatar || null,
+                        role: 'member',
+                        joinedAt: now,
+                        lastReadAt: null,
+                    };
+                    await conversations.updateOne(
+                        { _id: channel._id },
+                        { $push: { members: newMember } },
+                    );
+
+                    const sysMsg = await chat.appendSystemMessage(
+                        channel._id,
+                        `${targetUser.fullName} đã được thêm vào kênh do được cấp quyền nhãn [${tag}].`,
+                    );
+                    emitToConversation(io, channel._id, [...channel.members, newMember], 'receive_message', toSocketMessage(sysMsg));
+
+                    if (io.in) {
+                        io.in(`user_${uid}`).socketsJoin(String(channel._id));
+                    }
+                    addedChannels.push({ id: String(channel._id), name: channel.name, tag });
+                } else if (!hasTag && isMember) {
+                    // Gỡ quyền truy cập kênh phòng ban
+                    await conversations.updateOne(
+                        { _id: channel._id },
+                        { $pull: { members: { userId: uid } } },
+                    );
+
+                    const sysMsg = await chat.appendSystemMessage(
+                        channel._id,
+                        `${targetUser.fullName} đã rời khỏi kênh do bị thu hồi quyền nhãn [${tag}].`,
+                    );
+                    emitToConversation(io, channel._id, channel.members, 'receive_message', toSocketMessage(sysMsg));
+
+                    if (io.in) {
+                        io.in(`user_${uid}`).socketsLeave(String(channel._id));
+                    }
+                    removedChannels.push({ id: String(channel._id), name: channel.name, tag });
+
+                    io.to(`user_${uid}`).emit('channel_access_revoked', {
+                        conversationId: String(channel._id),
+                        channelName: channel.name,
+                        tag,
+                    });
+                }
+            }
+
+            // Bắn tín hiệu realtime cho nhân sự mục tiêu cập nhật state
+            io.to(`user_${uid}`).emit('user_tags_updated', {
+                userId: uid,
+                tags: cleanTags,
+                addedChannels,
+                removedChannels,
+            });
+
+            res.json({
+                success: true,
+                userId: uid,
+                tags: cleanTags,
+                addedChannels,
+                removedChannels,
+            });
+        } catch (err) {
+            console.error('Error updating user tags:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 19. PUT /api/chat/conversations/:id/settings — cài đặt chính sách lịch sử tin nhắn
+    // -----------------------------------------------------------------------
+    router.put('/conversations/:id/settings', async (req, res) => {
+        try {
+            const cid = toId(req.params.id);
+            if (!cid) return badId(res);
+
+            const { historyPolicy, requesterUserId } = req.body;
+            if (!['ALL', 'FROM_JOINED'].includes(historyPolicy)) {
+                return res.status(400).json({ error: 'historyPolicy phải là ALL hoặc FROM_JOINED' });
+            }
+
+            const ok = await requireRole(res, cid, requesterUserId, ['owner', 'admin'],
+                'Chỉ Trưởng nhóm hoặc Phó nhóm mới có quyền đổi cài đặt cuộc trò chuyện!');
+            if (!ok) return;
+
+            const { conv, me } = ok;
+            await conversations.updateOne(
+                { _id: cid },
+                { $set: { historyPolicy, updatedAt: new Date() } },
+            );
+
+            const policyLabel = historyPolicy === 'ALL'
+                ? 'Xem toàn bộ lịch sử (ALL)'
+                : 'Chỉ xem từ thời điểm tham gia (FROM_JOINED)';
+            const sysContent = `${me.userName} đã cập nhật chính sách xem lịch sử tin nhắn: ${policyLabel}.`;
+            await systemEvent(cid, conv.members, sysContent);
+
+            io.to(String(cid)).emit('history_policy_changed', {
+                conversationId: String(cid),
+                historyPolicy,
+            });
+
+            res.json({ success: true, conversationId: String(cid), historyPolicy });
+        } catch (err) {
+            console.error('Error updating conversation settings:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 20. POST /api/chat/customer-support — kênh hỗ trợ khách hàng (Docs/chat.md mục 3.3)
+    // -----------------------------------------------------------------------
+    router.post('/customer-support', async (req, res) => {
+        try {
+            const { customerId, customerName, requesterUserId } = req.body;
+            if (!customerId) return res.status(400).json({ error: 'Thiếu customerId' });
+
+            const cOid = toId(customerId);
+            const existingConv = await conversations.findOne({
+                channelType: 'customer_support',
+                customerId: cOid,
+            });
+            if (existingConv) {
+                return res.json({ conversationId: String(existingConv._id), isNew: false });
+            }
+
+            // Thành viên mặc định: Admin + Nhân sự CSKH/Sales (không tự động thêm IT)
+            const staffUsers = await users.find({
+                $or: [
+                    { role: { $in: ['SUPER_ADMIN', 'ADMIN'] } },
+                    { tags: { $in: ['SALES', 'CS'] } },
+                ],
+                status: 'ACTIVE',
+            }).toArray();
+
+            const now = new Date();
+            const members = staffUsers.map((u) => ({
+                userId: String(u._id),
+                userName: u.fullName,
+                avatar: u.avatar || null,
+                role: ['SUPER_ADMIN', 'ADMIN'].includes(u.role) ? 'owner' : 'admin',
+                joinedAt: now,
+                lastReadAt: null,
+            }));
+
+            // Thêm khách hàng vào phòng
+            if (requesterUserId && !members.some((m) => m.userId === String(requesterUserId))) {
+                const reqU = await users.findOne({ _id: new ObjectId(requesterUserId) });
+                if (reqU) {
+                    members.push({
+                        userId: String(reqU._id),
+                        userName: reqU.fullName,
+                        avatar: reqU.avatar || null,
+                        role: 'member',
+                        joinedAt: now,
+                        lastReadAt: now,
+                    });
+                }
+            }
+
+            const convId = new ObjectId();
+            const doc = {
+                _id: convId,
+                type: 'group',
+                channelType: 'customer_support',
+                customerId: cOid,
+                departmentTag: null,
+                historyPolicy: 'ALL',
+                name: `Hỗ Trợ KH - ${customerName || 'Doanh Nghiệp'}`,
+                avatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=CustomerSupport',
+                pinnedBy: [],
+                createdBy: requesterUserId ? String(requesterUserId) : String(staffUsers[0]?._id || ''),
+                members,
+                lastMessage: null,
+                createdAt: now,
+                updatedAt: now,
+            };
+            await conversations.insertOne(doc);
+
+            const sysMsg = await chat.appendSystemMessage(convId, `Kênh hỗ trợ kỹ thuật và chăm sóc khách hàng ${customerName || ''} đã được thiết lập.`);
+            emitToConversation(io, convId, members, 'receive_message', toSocketMessage(sysMsg));
+
+            for (const m of members) {
+                io.to(`user_${m.userId}`).emit('group_created', {
+                    conversationId: String(convId),
+                    name: doc.name,
+                });
+            }
+
+            res.status(201).json({ conversationId: String(convId), isNew: true });
+        } catch (err) {
+            console.error('Error creating customer support channel:', err);
             res.status(500).json({ error: err.message });
         }
     });

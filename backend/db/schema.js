@@ -80,7 +80,12 @@ const COLLECTIONS = [
         fullName: str,
         phone: strN,
         avatar: strN,
-        role: enumOf('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'DEPT_MANAGER', 'EMPLOYEE'),
+        role: enumOf('SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'DEPT_MANAGER', 'EMPLOYEE', 'CUSTOMER', 'IT', 'IT_LEAD', 'IT_MEMBER'),
+        userType: enumOf('INTERNAL', 'CUSTOMER'),
+        tags: arrayOf(str),
+        dataScope: enumOf('ALL', 'DEPARTMENT', 'ASSIGNED'),
+        permissions: arrayOf(str),
+        roleTemplate: strN,
         status: enumOf('ACTIVE', 'INACTIVE', 'SUSPENDED'),
         lastLoginAt: dateN,
         employee: {
@@ -329,8 +334,21 @@ const COLLECTIONS = [
             shape(['keyId', 'encryptedKey', 'status'], {
               keyId: oid,
               encryptedKey: encryptedReq,
-              status: enumOf('available', 'assigned', 'burned'),
+              status: enumOf(
+                'Available', 'Allocated', 'Active', 'Returned', 'Expired', 'Revoked',
+                'available', 'assigned', 'burned'
+              ),
               assignedToAssignmentId: oidN,
+              assignedToMemberId: oidN,
+              assignedToMemberName: strN,
+              customerId: oidN,
+              customerName: strN,
+              allocatedAt: dateN,
+              activatedAt: dateN,
+              assignedBy: oidN,
+              assignedByName: strN,
+              expiryDate: dateN,
+              note: strN,
               label: strN, // VD "Hộp số 3", để IT đối chiếu với vỏ hộp trong tủ
             }),
           ),
@@ -491,6 +509,68 @@ const COLLECTIONS = [
     ],
   },
 
+  // 11. licenseRequests — Yêu cầu & Điều phối cấp phát License từ Pool Key (Docs/assets.md)
+  {
+    name: 'licenseRequests',
+    replaces: ['license_requests', 'pool_allocations'],
+    validator: {
+      $jsonSchema: shape(['code', 'customerId', 'customerName', 'licenseName', 'requestType', 'status', 'createdAt'], {
+        code: str,
+        customerId: oid,
+        customerName: str,
+        customerCode: strN,
+        digitalAssetId: oidN,
+        licenseName: str,
+        requestType: enumOf('NEW', 'RENEW', 'REVOKE'),
+        status: enumOf(
+          'PENDING_ASSIGNMENT',
+          'ASSIGNED_MEMBER',
+          'KEY_ALLOCATED',
+          'ACTIVE',
+          'COMPLETED',
+          'RETURNED',
+          'REVOKED',
+          'EXPIRED',
+          'CANCELLED'
+        ),
+        scenario: enumOf('SCENARIO_A', 'SCENARIO_B'),
+        assignedMemberId: oidN,
+        assignedMemberName: strN,
+        assignedBy: oidN,
+        assignedByName: strN,
+        assignedByRole: strN,
+        reassignHistory: arrayOf(
+          shape(['previousMemberId', 'newMemberId', 'changedBy', 'changedAt'], {
+            previousMemberId: oidN,
+            previousMemberName: strN,
+            newMemberId: oidN,
+            newMemberName: strN,
+            changedBy: oidN,
+            changedByName: strN,
+            changedAt: dateN,
+            reason: strN,
+          })
+        ),
+        allocatedKeyId: oidN,
+        allocatedKeyMasked: strN,
+        expiryDate: dateN,
+        activatedAt: dateN,
+        kanbanCardId: oidN,
+        calendarEventId: oidN,
+        note: strN,
+        createdAt: date,
+        updatedAt: date,
+      }),
+    },
+    indexes: [
+      { keys: { code: 1 }, options: { unique: true, name: 'uq_licreq_code' } },
+      { keys: { customerId: 1, status: 1 }, options: { name: 'ix_licreq_cust_status' } },
+      { keys: { assignedMemberId: 1, status: 1 }, options: { name: 'ix_licreq_member_status' } },
+      { keys: { status: 1, createdAt: -1 }, options: { name: 'ix_licreq_status_created' } },
+      { keys: { digitalAssetId: 1 }, options: { name: 'ix_licreq_digital' } },
+    ],
+  },
+
   // 11. conversations — gộp Conversations + GroupMembers.
   //     userId là hex của users._id, dạng CHUỖI (bảng gốc để VARCHAR(100)).
   //
@@ -503,6 +583,10 @@ const COLLECTIONS = [
     validator: {
       $jsonSchema: shape(['type', 'members', 'createdAt'], {
         type: enumOf('direct', 'group'),
+        channelType: enumOf('general', 'department', 'customer_support', 'direct', 'group'),
+        departmentTag: strN,
+        historyPolicy: enumOf('ALL', 'FROM_JOINED'),
+        customerId: oidN,
         name: strN,
         avatar: strN,
         pinnedBy: arrayOf(str),
@@ -699,7 +783,7 @@ const COLLECTIONS = [
           meetingUrl: strN,
           recurrenceRule: enumOf('NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'),
           recurrenceEnd: dateN,
-          relatedType: enumOf('NONE', 'KANBAN_CARD', 'CRM_DEAL', 'CRM_CUSTOMER', 'ASSET_MAINTENANCE'),
+          relatedType: enumOf('NONE', 'KANBAN_CARD', 'CRM_DEAL', 'CRM_CUSTOMER', 'ASSET_MAINTENANCE', 'LICENSE'),
           relatedId: oidN,
           attendees: arrayOf(
             shape(['userId', 'status'], {
@@ -851,6 +935,88 @@ const COLLECTIONS = [
       { keys: { leadId: 1, createdAt: -1 }, options: { name: 'ix_act_lead' } },
       { keys: { activityType: 1 }, options: { name: 'ix_act_type' } },
       { keys: { status: 1, scheduledAt: 1 }, options: { name: 'ix_act_status_sched' } },
+    ],
+  },
+
+  // 21. departmentTags — Danh mục nhãn phân luồng phòng ban theo quan hệ N-N (Docs/chat.md)
+  {
+    name: 'departmentTags',
+    replaces: ['department_tags', 'tags'],
+    validator: {
+      $jsonSchema: shape(['code', 'name', 'color', 'createdAt'], {
+        code: str,
+        name: str,
+        color: str,
+        description: strN,
+        createdAt: date,
+        updatedAt: date,
+      }),
+    },
+    indexes: [
+      { keys: { code: 1 }, options: { unique: true, name: 'uq_dept_tags_code' } },
+    ],
+  },
+
+  // 22. permissions — Danh mục toàn bộ mã quyền hành động nhỏ nhất (Docs/permission.md)
+  {
+    name: 'permissions',
+    replaces: ['permissions'],
+    validator: {
+      $jsonSchema: shape(['code', 'name', 'module', 'createdAt'], {
+        code: str,
+        name: str,
+        module: enumOf('QLTS', 'LICENSE', 'CRM', 'CHAT', 'IAM'),
+        description: strN,
+        order: intN,
+        createdAt: date,
+        updatedAt: dateN,
+      }),
+    },
+    indexes: [
+      { keys: { code: 1 }, options: { unique: true, name: 'uq_permissions_code' } },
+      { keys: { module: 1 }, options: { name: 'ix_permissions_module' } },
+    ],
+  },
+
+  // 23. roles — Các nhóm quyền mẫu (Template) áp dụng nhanh (Docs/permission.md)
+  {
+    name: 'roles',
+    replaces: ['roles', 'role_permissions'],
+    validator: {
+      $jsonSchema: shape(['code', 'name', 'defaultDataScope', 'createdAt'], {
+        code: str,
+        name: str,
+        description: strN,
+        defaultDataScope: enumOf('ALL', 'DEPARTMENT', 'ASSIGNED'),
+        permissionCodes: arrayOf(str),
+        createdAt: date,
+        updatedAt: dateN,
+      }),
+    },
+    indexes: [
+      { keys: { code: 1 }, options: { unique: true, name: 'uq_roles_code' } },
+    ],
+  },
+
+  // 24. userPermissions — Bảng quyết định thực tế lưu quyền riêng & lịch sử cấp quyền (Docs/permission.md)
+  {
+    name: 'userPermissions',
+    replaces: ['user_permissions'],
+    validator: {
+      $jsonSchema: shape(['userId', 'dataScope', 'permissionCodes', 'createdAt'], {
+        userId: oid,
+        dataScope: enumOf('ALL', 'DEPARTMENT', 'ASSIGNED'),
+        permissionCodes: arrayOf(str),
+        roleTemplate: strN,
+        grantedBy: oidN,
+        history: arrayOf(objN),
+        createdAt: date,
+        updatedAt: dateN,
+      }),
+    },
+    indexes: [
+      { keys: { userId: 1 }, options: { unique: true, name: 'uq_user_permissions_user' } },
+      { keys: { dataScope: 1 }, options: { name: 'ix_user_permissions_scope' } },
     ],
   },
 ];

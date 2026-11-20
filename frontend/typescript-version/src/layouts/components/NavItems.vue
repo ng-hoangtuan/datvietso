@@ -18,10 +18,7 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
     }" />
     <VerticalNavLink :item="{
       title: 'CRM',
-      href: 'https://demos.themeselection.com/materio-vuetify-vuejs-admin-template/demo-1/dashboards/crm',
-      target: '_blank',
-      badgeContent: 'Pro',
-      badgeClass: 'bg-light-primary text-primary',
+      to: '/crm/customers',
     }" />
     <VerticalNavLink :item="{
       title: 'ECommerce',
@@ -106,6 +103,26 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
       badgeClass: 'bg-light-primary text-primary',
     }"
   /> -->
+  <!-- 👉 Phân hệ CRM & Kanban (Dropdown giống nhóm Dashboards) -->
+  <VerticalNavGroup :item="{
+    title: 'CRM',
+    badgeContent: '3',
+    badgeClass: 'bg-primary',
+    icon: 'ri-customer-service-2-line',
+  }">
+    <VerticalNavLink :item="{
+      title: 'Khách hàng',
+      to: '/crm/customers',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Kanban',
+      to: '/crm/kanban',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Cơ hội',
+      to: '/crm/deals',
+    }" />
+  </VerticalNavGroup>
   <VerticalNavLink :item="{
     title: 'Chat Trò chuyện',
     icon: 'ri-wechat-line',
@@ -116,16 +133,17 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
     icon: 'ri-calendar-line',
     to: '/calendar',
   }" />
-  <VerticalNavLink :item="{
-    title: 'Kanban',
-    icon: 'ri-drag-drop-line',
-    to: '/kanban',
-  }" />
 
   <VerticalNavLink :item="{
     title: 'Quản lý Tài sản',
     icon: 'ri-archive-line',
     to: '/assets',
+  }" />
+
+  <VerticalNavLink :item="{
+    title: 'Phân quyền & Vai trò',
+    icon: 'ri-shield-key-line',
+    to: '/permissions',
   }" />
 
   <!-- <VerticalNavLink :item="{

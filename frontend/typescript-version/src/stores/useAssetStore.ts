@@ -27,6 +27,111 @@ export type DigitalStatus = 'available' | 'fully_assigned' | 'suspended' | 'expi
 export type AssignmentType = 'physical_handover' | 'digital_user_license' | 'digital_device_license'
 export type AssignmentStatus = 'pending_activation' | 'active' | 'suspended' | 'revoked'
 
+// --- Types cho Kho Key / License (Pool Key) theo Docs/assets.md ---
+export type PoolKeyStatus = 'Available' | 'Allocated' | 'Active' | 'Returned' | 'Expired' | 'Revoked'
+
+export interface PoolSummaryProduct {
+  id: string
+  name: string
+  provider: string
+  packagingType: PackagingType
+  fulfillmentMethod: FulfillmentMethod
+  totalKeys: number
+  stats: Record<PoolKeyStatus, number>
+  hasSecret: boolean
+}
+
+export interface PoolSummary {
+  totalKeys: number
+  byStatus: Record<PoolKeyStatus, number>
+  products: PoolSummaryProduct[]
+}
+
+export interface PoolKeyDetail {
+  keyId: string
+  digitalAssetId: string
+  digitalAssetName: string
+  provider: string
+  status: PoolKeyStatus
+  label: string | null
+  assignedToMemberId: string | null
+  assignedToMemberName: string | null
+  customerId: string | null
+  customerName: string | null
+  allocatedAt: string | null
+  activatedAt: string | null
+  assignedBy: string | null
+  assignedByName: string | null
+  expiryDate: string | null
+  note: string | null
+}
+
+export interface ReassignHistoryItem {
+  previousMemberId: string | null
+  previousMemberName: string | null
+  newMemberId: string
+  newMemberName: string
+  changedBy: string
+  changedByName: string
+  changedAt: string
+  reason?: string | null
+}
+
+export interface LicenseRequestItem {
+  id: string
+  code: string
+  customerId: string
+  customerName: string
+  customerCode?: string | null
+  digitalAssetId: string | null
+  licenseName: string
+  requestType: 'NEW' | 'RENEW' | 'REVOKE'
+  status:
+    | 'PENDING_ASSIGNMENT'
+    | 'ASSIGNED_MEMBER'
+    | 'KEY_ALLOCATED'
+    | 'ACTIVE'
+    | 'COMPLETED'
+    | 'RETURNED'
+    | 'REVOKED'
+    | 'EXPIRED'
+    | 'CANCELLED'
+  scenario: 'SCENARIO_A' | 'SCENARIO_B'
+  assignedMemberId: string | null
+  assignedMemberName: string | null
+  assignedBy: string | null
+  assignedByName: string | null
+  assignedByRole: string | null
+  reassignHistory: ReassignHistoryItem[]
+  allocatedKeyId: string | null
+  allocatedKeyMasked: string | null
+  expiryDate: string | null
+  activatedAt: string | null
+  kanbanCardId: string | null
+  calendarEventId: string | null
+  note: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ITMemberOption {
+  id: string
+  name: string
+  email: string
+  role: string
+  avatar?: string | null
+}
+
+export interface CRMCustomerOption {
+  id: string
+  code: string
+  name: string
+  contactName: string
+  email: string
+  phone: string
+  assignedTo: string | null
+}
+
 export interface PhysicalAsset {
   id: string
   assetCode: string
@@ -246,6 +351,48 @@ export const ASSIGNMENT_STATUS_COLOR: Record<AssignmentStatus, string> = {
   revoked: 'error',
 }
 
+export const POOL_STATUS_LABEL: Record<PoolKeyStatus, string> = {
+  Available: 'Khả dụng (Kho)',
+  Allocated: 'Đã cấp cho IT',
+  Active: 'Đã kích hoạt cho khách',
+  Returned: 'Thu hồi về kho',
+  Expired: 'Hết hạn',
+  Revoked: 'Đã thu hồi',
+}
+
+export const POOL_STATUS_COLOR: Record<PoolKeyStatus, string> = {
+  Available: 'success',
+  Allocated: 'warning',
+  Active: 'primary',
+  Returned: 'info',
+  Expired: 'error',
+  Revoked: 'secondary',
+}
+
+export const LIC_REQ_STATUS_LABEL: Record<string, string> = {
+  PENDING_ASSIGNMENT: 'Chờ chỉ định IT',
+  ASSIGNED_MEMBER: 'Chờ Admin cấp Key',
+  KEY_ALLOCATED: 'Đã cấp Key (Chờ kích hoạt)',
+  ACTIVE: 'Đã kích hoạt',
+  COMPLETED: 'Hoàn tất',
+  RETURNED: 'Đã thu hồi về Pool',
+  REVOKED: 'Đã thu hồi',
+  EXPIRED: 'Hết hạn',
+  CANCELLED: 'Đã hủy',
+}
+
+export const LIC_REQ_STATUS_COLOR: Record<string, string> = {
+  PENDING_ASSIGNMENT: 'secondary',
+  ASSIGNED_MEMBER: 'warning',
+  KEY_ALLOCATED: 'info',
+  ACTIVE: 'success',
+  COMPLETED: 'success',
+  RETURNED: 'default',
+  REVOKED: 'error',
+  EXPIRED: 'error',
+  CANCELLED: 'secondary',
+}
+
 const API = `${API_BASE}/api`
 
 export const useAssetStore = defineStore('asset', () => {
@@ -264,6 +411,14 @@ export const useAssetStore = defineStore('asset', () => {
   const physicalFilter = ref({ status: 'ALL', category: 'ALL', search: '' })
   const digitalFilter = ref({ status: 'ALL', provider: 'ALL', bindingTarget: 'ALL', search: '' })
 
+  // State cho Kho Key & Cấp phát License (Pool Key)
+  const poolSummary = ref<PoolSummary | null>(null)
+  const poolKeys = ref<PoolKeyDetail[]>([])
+  const licenseRequests = ref<LicenseRequestItem[]>([])
+  const itMembers = ref<ITMemberOption[]>([])
+  const crmCustomersList = ref<CRMCustomerOption[]>([])
+  const activePoolTab = ref<'requests' | 'keys' | 'summary'>('requests')
+
   /** Người đang đăng nhập — mọi API đổi dữ liệu đều cần actorId. */
   const currentUser = computed(() => {
     try {
@@ -271,13 +426,25 @@ export const useAssetStore = defineStore('asset', () => {
       if (raw) {
         const u = JSON.parse(raw)
 
-        return { id: String(u.id), name: u.full_name || u.name || '', role: u.role || 'EMPLOYEE' }
+        return {
+          id: String(u.id),
+          name: u.full_name || u.name || '',
+          role: u.role || 'EMPLOYEE',
+          userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+          tags: u.tags || [],
+        }
       }
     }
     catch (e) { /* localStorage có thể bị chặn */ }
 
-    return { id: '', name: '', role: 'EMPLOYEE' }
+    return { id: '', name: '', role: 'EMPLOYEE', userType: 'INTERNAL', tags: [] }
   })
+
+  const isAdmin = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentUser.value.role))
+  const isITLead = computed(() => currentUser.value.role === 'IT_LEAD')
+  const isITMember = computed(() =>
+    ['IT', 'IT_MEMBER'].includes(currentUser.value.role) || (currentUser.value.tags || []).includes('IT') || (currentUser.value.tags || []).includes('TECH'))
+  const isCustomer = computed(() => currentUser.value.role === 'CUSTOMER' || currentUser.value.userType === 'CUSTOMER')
 
   /** Chỉ IT mới cấp phát / thu hồi / xem key — server kiểm tra lại điều này. */
   const canManage = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentUser.value.role))
@@ -286,7 +453,10 @@ export const useAssetStore = defineStore('asset', () => {
 
   async function request(url: string, init?: RequestInit) {
     try {
-      const res = await fetch(API + url, init)
+      const sep = url.includes('?') ? '&' : '?'
+      const actorParam = currentUser.value.id ? `${sep}actorId=${currentUser.value.id}` : ''
+      const finalUrl = url.includes('actorId=') ? `${API}${url}` : `${API}${url}${actorParam}`
+      const res = await fetch(finalUrl, init)
       const data = await res.json().catch(() => null)
       if (!res.ok) {
         lastError.value = (data && data.error) || `Lỗi ${res.status}`
@@ -568,7 +738,143 @@ export const useAssetStore = defineStore('asset', () => {
     request(`/assets/audit-logs?${new URLSearchParams({ limit: '100', ...params }).toString()}`)
 
   async function refreshAll() {
-    await Promise.all([fetchPhysical(), fetchDigital(), fetchStats()])
+    await Promise.all([
+      fetchPhysical(),
+      fetchDigital(),
+      fetchStats(),
+      fetchPoolSummary(),
+      fetchPoolKeys(),
+      fetchLicenseRequests(),
+      fetchLicenseHelpers(),
+    ])
+  }
+
+  // --- Kho Key & Điều phối License (Pool Key) — Docs/assets.md ---
+
+  async function fetchPoolSummary() {
+    const d = await request('/assets/pool-summary')
+    if (d) poolSummary.value = d
+    return d
+  }
+
+  async function fetchPoolKeys(filters: { status?: string; digitalAssetId?: string; customerId?: string } = {}) {
+    const params = new URLSearchParams()
+    if (filters.status && filters.status !== 'ALL') params.set('status', filters.status)
+    if (filters.digitalAssetId && filters.digitalAssetId !== 'ALL') params.set('digitalAssetId', filters.digitalAssetId)
+    if (filters.customerId) params.set('customerId', filters.customerId)
+
+    const query = params.toString() ? `?${params.toString()}` : ''
+    const d = await request(`/assets/pool-keys${query}`)
+    if (Array.isArray(d)) poolKeys.value = d
+    return d
+  }
+
+  async function fetchLicenseRequests(filters: { status?: string; requestType?: string } = {}) {
+    const params = new URLSearchParams()
+    if (filters.status && filters.status !== 'ALL') params.set('status', filters.status)
+    if (filters.requestType && filters.requestType !== 'ALL') params.set('requestType', filters.requestType)
+
+    const query = params.toString() ? `?${params.toString()}` : ''
+    const d = await request(`/assets/license-requests${query}`)
+    if (Array.isArray(d)) licenseRequests.value = d
+    return d
+  }
+
+  async function fetchLicenseHelpers() {
+    const [members, customers] = await Promise.all([
+      request('/assets/license-helpers/members'),
+      request('/assets/license-helpers/customers'),
+    ])
+    if (Array.isArray(members)) itMembers.value = members
+    if (Array.isArray(customers)) crmCustomersList.value = customers
+  }
+
+  async function importPoolKeys(digitalAssetId: string, keys: string[], label?: string) {
+    const d = await post('/assets/pool-keys/import', { digitalAssetId, keys, label })
+    if (d) {
+      lastSuccess.value = `Đã nhập thành công ${d.importedCount} key vào kho!`
+      await Promise.all([fetchPoolSummary(), fetchPoolKeys(), fetchDigital()])
+      return true
+    }
+    return false
+  }
+
+  async function createLicenseRequest(payload: { customerId: string; digitalAssetId?: string; requestType?: string; note?: string }) {
+    const d = await post('/assets/license-requests', payload)
+    if (d) {
+      lastSuccess.value = `Đã tạo yêu cầu cấp phát [${d.code}] thành công!`
+      await fetchLicenseRequests()
+      return d
+    }
+    return null
+  }
+
+  async function assignMemberToRequest(requestId: string, memberId: string, note?: string) {
+    const d = await post(`/assets/license-requests/${requestId}/assign-member`, { memberId, note })
+    if (d) {
+      lastSuccess.value = `Đã phân công ${d.assignedMemberName} phụ trách yêu cầu!`
+      await fetchLicenseRequests()
+      return true
+    }
+    return false
+  }
+
+  async function allocateKeyToRequest(requestId: string, digitalAssetId: string, keyId: string) {
+    const d = await post(`/assets/license-requests/${requestId}/allocate-key`, { digitalAssetId, keyId })
+    if (d) {
+      lastSuccess.value = `Đã xuất Key từ Pool và cấp cho IT Member (${d.maskedKey})!`
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      return true
+    }
+    return false
+  }
+
+  async function directDispatchLicense(payload: { customerId: string; memberId: string; digitalAssetId: string; keyId: string; note?: string }) {
+    const d = await post('/assets/license-requests/direct-dispatch', payload)
+    if (d) {
+      lastSuccess.value = `Điều phối trực tiếp thành công [${d.code}]! Key đã cấp: ${d.maskedKey}`
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      return true
+    }
+    return false
+  }
+
+  async function reassignMember(requestId: string, newMemberId: string, reason?: string) {
+    const d = await post(`/assets/license-requests/${requestId}/reassign`, { newMemberId, reason })
+    if (d) {
+      lastSuccess.value = `Đã chuyển giao từ ${d.previousMemberName} sang ${d.newMemberName}!`
+      await Promise.all([fetchLicenseRequests(), fetchPoolKeys()])
+      return true
+    }
+    return false
+  }
+
+  async function activateLicense(requestId: string) {
+    const d = await post(`/assets/license-requests/${requestId}/activate`, {})
+    if (d) {
+      lastSuccess.value = 'Đã kích hoạt và đối soát bản quyền thành công!'
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      return true
+    }
+    return false
+  }
+
+  async function returnKeyToPool(requestId: string, reason?: string) {
+    const d = await post(`/assets/license-requests/${requestId}/return-key`, { reason })
+    if (d) {
+      lastSuccess.value = 'Đã thu hồi Key về lại kho Pool (Available)!'
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      return true
+    }
+    return false
+  }
+
+  async function revealRequestSecret(requestId: string) {
+    const d = await post(`/assets/license-requests/${requestId}/reveal-key`, {})
+    if (d && d.key) {
+      return d
+    }
+    return null
   }
 
   // --- Dẫn xuất ------------------------------------------------------------
@@ -638,12 +944,36 @@ export const useAssetStore = defineStore('asset', () => {
     physicalFilter,
     digitalFilter,
     currentUser,
+    isAdmin,
+    isITLead,
+    isITMember,
+    isCustomer,
     canManage,
     canOffboard,
     availableDevices,
     assignableLicenses,
     providers,
     alerts,
+    // Pool Key & License workflow
+    poolSummary,
+    poolKeys,
+    licenseRequests,
+    itMembers,
+    crmCustomersList,
+    activePoolTab,
+    fetchPoolSummary,
+    fetchPoolKeys,
+    fetchLicenseRequests,
+    fetchLicenseHelpers,
+    importPoolKeys,
+    createLicenseRequest,
+    assignMemberToRequest,
+    allocateKeyToRequest,
+    directDispatchLicense,
+    reassignMember,
+    activateLicense,
+    returnKeyToPool,
+    revealRequestSecret,
     fetchPhysical,
     fetchPhysicalDetail,
     createPhysical,

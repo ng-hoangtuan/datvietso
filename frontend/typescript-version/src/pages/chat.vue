@@ -84,8 +84,8 @@ const goToMention = () => {
 
 <style scoped>
 .chat-app-wrapper {
-  height: calc(100vh - 175px);
-  max-height: calc(100vh - 175px);
+  height: calc(100dvh - 135px);
+  max-height: calc(100dvh - 135px);
   min-height: 480px;
   background-color: rgb(var(--v-theme-surface));
 }
@@ -110,5 +110,21 @@ const goToMention = () => {
   min-height: 0;
   overflow: hidden;
   z-index: 10;
+}
+</style>
+
+<style>
+/* Ẩn footer và tối ưu padding khi mở phân hệ Chat để không bị cuộn thanh ngoài ở 100% zoom */
+.layout-nav-type-vertical:has(.chat-app-wrapper) .layout-footer {
+  display: none !important;
+}
+
+.layout-nav-type-vertical .layout-page-content:has(.chat-app-wrapper) {
+  padding-block: 0.75rem 0.5rem !important;
+  overflow: hidden !important;
+}
+
+body:has(.chat-app-wrapper) {
+  overflow-y: hidden !important;
 }
 </style>

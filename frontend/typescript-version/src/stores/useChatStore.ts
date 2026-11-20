@@ -20,6 +20,17 @@ export type AttachmentKind = 'image' | 'video' | 'file' | 'link'
 
 export type ReactionType = 'like' | 'love' | 'haha' | 'wow' | 'sad' | 'angry'
 
+export type ChannelType = 'general' | 'department' | 'customer_support' | 'direct' | 'group'
+export type HistoryPolicy = 'ALL' | 'FROM_JOINED'
+
+export interface DepartmentTag {
+  id?: string
+  code: string
+  name: string
+  color: string
+  description?: string | null
+}
+
 export const REACTION_EMOJI: Record<ReactionType, string> = {
   like: '👍',
   love: '❤️',
@@ -33,11 +44,14 @@ export interface ChatUser {
   userId: string
   name: string
   avatar?: string
-  role?: GroupRole
+  role?: string
+  groupRole?: GroupRole
   email?: string
   employeeCode?: string
   department?: string
   position?: string
+  userType?: 'INTERNAL' | 'CUSTOMER'
+  tags?: string[]
 }
 
 export interface MessageMetadata {
@@ -82,6 +96,10 @@ export interface ChatMessage {
 export interface ChatRoom {
   id: string | number
   type: 'direct' | 'group'
+  channelType?: ChannelType
+  departmentTag?: string | null
+  historyPolicy?: HistoryPolicy
+  customerId?: string | null
   name: string
   avatar: string
   isGroup: boolean
@@ -148,6 +166,9 @@ export const useChatStore = defineStore('chat', () => {
           name: u.full_name || u.name,
           avatar: u.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.full_name || 'User')}`,
           email: u.email,
+          role: u.role,
+          userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+          tags: u.tags || [],
           employeeCode: u.employee_code || u.employeeCode,
           department: u.department,
           position: u.position,
@@ -161,6 +182,12 @@ export const useChatStore = defineStore('chat', () => {
 
   // Current user đăng nhập (tự động nạp theo tài khoản đã đăng nhập)
   const currentUser = ref<ChatUser>(getStoredUser())
+
+  // Danh mục nhãn phân luồng phòng ban (Docs/chat.md mục 3.2)
+  const departmentTags = ref<DepartmentTag[]>([])
+
+  // Bộ lọc danh mục kênh trên Sidebar: 'ALL' | 'CHANNELS' | 'DIRECT_GROUP' | 'CUSTOMER_SUPPORT'
+  const selectedCategory = ref<'ALL' | 'CHANNELS' | 'DIRECT_GROUP' | 'CUSTOMER_SUPPORT'>('ALL')
 
   /**
    * Danh bạ nhân sự — nạp từ GET /api/chat/contacts.
@@ -251,9 +278,20 @@ export const useChatStore = defineStore('chat', () => {
     return `${users[0]} và ${users.length - 1} người khác đang soạn tin...`
   })
 
-  // 1. Danh sách phòng chat phù hợp từ khóa tìm kiếm (Ghim lên đầu, mới nhất trước)
+  // 1. Danh sách phòng chat phù hợp từ khóa tìm kiếm và bộ lọc phân loại kênh
   const sortedAndFilteredRooms = computed(() => {
     let list = [...chatRooms.value]
+
+    // Lọc theo bộ lọc danh mục
+    if (selectedCategory.value === 'CHANNELS') {
+      list = list.filter(r => r.channelType === 'general' || r.channelType === 'department')
+    }
+    else if (selectedCategory.value === 'DIRECT_GROUP') {
+      list = list.filter(r => r.channelType === 'direct' || r.channelType === 'group' || (!r.channelType && r.type === 'direct'))
+    }
+    else if (selectedCategory.value === 'CUSTOMER_SUPPORT') {
+      list = list.filter(r => r.channelType === 'customer_support')
+    }
 
     if (searchKeyword.value.trim()) {
       const q = searchKeyword.value.trim()
@@ -323,10 +361,64 @@ export const useChatStore = defineStore('chat', () => {
     body: JSON.stringify(body),
   })
 
-  // Fetch danh bạ nhân viên từ backend
+  // Fetch danh bạ nhân viên từ backend (có cách ly theo vai trò)
   const fetchContacts = async () => {
-    const data = await request(`${API_CHAT}/contacts`)
+    const uid = currentUser.value.userId
+    const url = uid ? `${API_CHAT}/contacts?userId=${uid}` : `${API_CHAT}/contacts`
+    const data = await request(url)
     if (Array.isArray(data)) contactList.value = data
+  }
+
+  // Tải danh mục nhãn phòng ban
+  const fetchDepartmentTags = async () => {
+    const data = await request(`${API_CHAT}/tags`)
+    if (Array.isArray(data)) departmentTags.value = data
+  }
+
+  // Admin cập nhật nhãn phòng ban cho người dùng
+  const updateUserTags = async (userId: string, tags: string[]) => {
+    const res = await request(`${API_CHAT}/users/${userId}/tags`, jsonInit('PUT', {
+      tags,
+      requesterUserId: currentUser.value.userId,
+    }))
+    if (res && res.success) {
+      if (String(userId) === String(currentUser.value.userId)) {
+        currentUser.value.tags = res.tags
+      }
+      await fetchContacts()
+      await fetchConversations()
+      return true
+    }
+    return false
+  }
+
+  // Quản trị viên cập nhật chính sách xem lịch sử cuộc trò chuyện
+  const updateConversationSettings = async (conversationId: string | number, historyPolicy: HistoryPolicy) => {
+    const res = await request(`${API_CHAT}/conversations/${conversationId}/settings`, jsonInit('PUT', {
+      historyPolicy,
+      requesterUserId: currentUser.value.userId,
+    }))
+    if (res && res.success) {
+      const room = chatRooms.value.find(r => String(r.id) === String(conversationId))
+      if (room) room.historyPolicy = historyPolicy
+      return true
+    }
+    return false
+  }
+
+  // Tạo kênh hỗ trợ khách hàng
+  const createCustomerSupportChannel = async (customerId: string, customerName: string) => {
+    const res = await request(`${API_CHAT}/customer-support`, jsonInit('POST', {
+      customerId,
+      customerName,
+      requesterUserId: currentUser.value.userId,
+    }))
+    if (res && res.conversationId) {
+      await fetchConversations()
+      await selectRoom(res.conversationId)
+      return res.conversationId
+    }
+    return null
   }
 
   // Fetch Conversations từ Backend theo currentUser
@@ -362,7 +454,9 @@ export const useChatStore = defineStore('chat', () => {
   const fetchMessages = async (convId: string | number) => {
     if (!convId) return
 
-    const data = await request(`${API_CHAT}/messages/${convId}?limit=${PAGE_SIZE}`)
+    const uid = currentUser.value.userId
+    const url = `${API_CHAT}/messages/${convId}?limit=${PAGE_SIZE}${uid ? `&userId=${uid}` : ''}`
+    const data = await request(url)
     if (!data || !Array.isArray(data.messages)) return
 
     messagesMap.value[convId] = data.messages.map(mapApiMessage)
@@ -379,7 +473,9 @@ export const useChatStore = defineStore('chat', () => {
     try {
       // Con trỏ là tin CŨ NHẤT đang có; _id tăng dần theo thời gian nên server chỉ
       // cần so sánh _id < before, không dùng OFFSET.
-      const data = await request(`${API_CHAT}/messages/${convId}?limit=${PAGE_SIZE}&before=${list[0].id}`)
+      const uid = currentUser.value.userId
+      const url = `${API_CHAT}/messages/${convId}?limit=${PAGE_SIZE}&before=${list[0].id}${uid ? `&userId=${uid}` : ''}`
+      const data = await request(url)
       if (!data || !Array.isArray(data.messages)) return
 
       const older = data.messages.map(mapApiMessage)
@@ -397,6 +493,17 @@ export const useChatStore = defineStore('chat', () => {
   })
 
   /** Bộ sưu tập ảnh / video / tệp / liên kết của phòng (Task 3.2). */
+  const addAttachmentRealtime = (item: AttachmentItem) => {
+    if (!item.kind) return
+    const exists = attachments.value.some(a => String(a.id) === String(item.id))
+    if (!exists) {
+      attachments.value.unshift(item)
+      if (attachmentCounts.value[item.kind] !== undefined) {
+        attachmentCounts.value[item.kind] += 1
+      }
+    }
+  }
+
   const fetchAttachments = async (convId: string | number = activeRoomId.value, kind = 'all') => {
     if (!convId) return
 
@@ -495,6 +602,7 @@ export const useChatStore = defineStore('chat', () => {
   const initSocket = () => {
     fetchContacts()
     fetchConversations()
+    fetchDepartmentTags()
 
     if (socket) return
 
@@ -537,6 +645,27 @@ export const useChatStore = defineStore('chat', () => {
       socket.on('group_created', () => { fetchConversations() })
       socket.on('members_updated', () => { fetchConversations() })
       socket.on('role_changed', () => { fetchConversations() })
+
+      // Sự kiện đồng bộ nhãn & thu hồi/cấp quyền kênh phòng ban Realtime (Docs/chat.md mục 3.3)
+      socket.on('user_tags_updated', (data: any) => {
+        if (String(data.userId) === String(currentUser.value.userId)) {
+          currentUser.value.tags = data.tags || []
+          fetchConversations()
+          lastError.value = 'Quyền hạn và danh sách kênh của bạn đã được cập nhật.'
+        }
+      })
+
+      socket.on('channel_access_revoked', ({ conversationId, channelName, tag }: any) => {
+        removeRoomLocally(conversationId)
+        lastError.value = `Bạn đã bị thu hồi quyền truy cập kênh [${tag}] ${channelName || ''}.`
+      })
+
+      socket.on('history_policy_changed', ({ conversationId, historyPolicy }: any) => {
+        const room = chatRooms.value.find(r => String(r.id) === String(conversationId))
+        if (room) {
+          room.historyPolicy = historyPolicy
+        }
+      })
 
       socket.on('member_removed', ({ conversationId, userId }: any) => {
         if (String(userId) === String(currentUser.value.userId)) {
@@ -696,6 +825,22 @@ export const useChatStore = defineStore('chat', () => {
           pending.metadata = typeof data.metadata === 'string' ? JSON.parse(data.metadata) : data.metadata
         }
 
+        // Cập nhật real-time vào attachments nếu là đính kèm của phòng đang mở
+        if (data.attachment_kind && String(convId) === String(activeRoomId.value)) {
+          addAttachmentRealtime({
+            id: String(data.id),
+            kind: data.attachment_kind,
+            type: pending.type,
+            content: pending.content,
+            metadata: pending.metadata || {},
+            senderId: String(currentUser.value.userId),
+            senderName: currentUser.value.name,
+            createdAt: data.created_at || new Date().toISOString(),
+            time: pending.time,
+          })
+          fetchAttachments(convId)
+        }
+
         return
       }
     }
@@ -752,9 +897,19 @@ export const useChatStore = defineStore('chat', () => {
       if ((newMsg.mentions || []).includes(String(currentUser.value.userId))) room.mentionCount += 1
     }
 
-    // Đính kèm mới -> làm mới panel Bộ sưu tập nếu đang mở đúng phòng
-    if (newMsg.attachmentKind && isProfileRightOpen.value
-      && String(convId) === String(activeRoomId.value)) {
+    // Đính kèm mới -> thêm ngay vào danh sách và làm mới panel Bộ sưu tập của phòng đang mở
+    if (newMsg.attachmentKind && String(convId) === String(activeRoomId.value)) {
+      addAttachmentRealtime({
+        id: String(newMsg.id),
+        kind: newMsg.attachmentKind,
+        type: newMsg.type,
+        content: newMsg.content,
+        metadata: newMsg.metadata,
+        senderId: String(newMsg.senderId),
+        senderName: newMsg.senderName,
+        createdAt: newMsg.createdAt,
+        time: newMsg.time,
+      })
       fetchAttachments(convId)
     }
   }
@@ -769,6 +924,19 @@ export const useChatStore = defineStore('chat', () => {
         msg.reactions = []
         break
       }
+    }
+
+    // Xóa khỏi danh sách attachments nếu có
+    const idx = attachments.value.findIndex(a => String(a.id) === String(messageId))
+    if (idx !== -1) {
+      const removed = attachments.value[idx]
+      attachments.value.splice(idx, 1)
+      if (removed.kind && attachmentCounts.value[removed.kind] > 0) {
+        attachmentCounts.value[removed.kind] -= 1
+      }
+    }
+    if (activeRoomId.value) {
+      fetchAttachments(activeRoomId.value)
     }
   }
 
@@ -1119,6 +1287,12 @@ export const useChatStore = defineStore('chat', () => {
     updateGroupInfo,
     addMembersToCurrentGroup,
     changeMemberRole,
+    departmentTags,
+    selectedCategory,
+    fetchDepartmentTags,
+    updateUserTags,
+    updateConversationSettings,
+    createCustomerSupportChannel,
     removeMemberFromGroup,
     leaveCurrentGroup,
     deleteCurrentConversation,

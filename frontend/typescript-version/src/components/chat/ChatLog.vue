@@ -23,6 +23,12 @@ const mentionActive = ref(0)
 
 const REACTION_LIST = Object.keys(REACTION_EMOJI) as ReactionType[]
 
+const tagColor = (code?: string | null) => {
+  if (!code) return 'primary'
+  const tag = store.departmentTags.find(t => t.code.toUpperCase() === code.toUpperCase())
+  return tag?.color || 'secondary'
+}
+
 onMounted(() => {
   // Thông báo mention cần quyền Notification — xin một lần khi mở trang chat
   store.requestNotificationPermission()
@@ -348,9 +354,40 @@ const partnerOnline = computed(() => store.isUserOnline(partner.value?.userId ||
         </div>
 
         <div>
-          <h4 class="text-subtitle-1 font-weight-bold mb-0 d-flex align-center gap-2">
+          <h4 class="text-subtitle-1 font-weight-bold mb-0 d-flex align-center gap-2 flex-wrap">
             {{ store.activeRoom.name }}
-            <v-chip v-if="store.activeRoom.isGroup" size="x-small" color="primary" variant="tonal">
+
+            <!-- Chip kênh toàn công ty (Docs/chat.md 3.1) -->
+            <v-chip
+              v-if="store.activeRoom.channelType === 'general'"
+              size="x-small"
+              color="primary"
+              variant="flat"
+            >
+              Toàn công ty
+            </v-chip>
+
+            <!-- Chip kênh phòng ban (Docs/chat.md 3.1) -->
+            <v-chip
+              v-else-if="store.activeRoom.channelType === 'department' && store.activeRoom.departmentTag"
+              size="x-small"
+              :color="tagColor(store.activeRoom.departmentTag)"
+              variant="tonal"
+            >
+              Kênh [{{ store.activeRoom.departmentTag }}]
+            </v-chip>
+
+            <!-- Chip hỗ trợ khách hàng (Docs/chat.md 3.3) -->
+            <v-chip
+              v-else-if="store.activeRoom.channelType === 'customer_support'"
+              size="x-small"
+              color="cyan"
+              variant="tonal"
+            >
+              Hỗ trợ KH
+            </v-chip>
+
+            <v-chip v-if="store.activeRoom.isGroup" size="x-small" color="secondary" variant="tonal">
               {{ store.activeRoom.members.length }} thành viên
             </v-chip>
           </h4>

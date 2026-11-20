@@ -16,7 +16,7 @@ const { ObjectId } = require('mongodb');
 const REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'];
 
 /** Nhận diện URL trong tin nhắn văn bản để xếp vào tab "Liên kết" (Task 3.2). */
-const URL_RE = /https?:\/\/[^\s]+/i;
+const URL_RE = /(?:https?:\/\/|www\.)[^\s]+/i;
 
 /** Mọi tin hệ thống đều mang sender này — không phải user thật. */
 const SYSTEM_SENDER = { id: 'system', name: 'Hệ thống', avatar: null };
@@ -71,11 +71,12 @@ function parseMentions(content, members = [], senderId = null) {
  * vì partial index dùng $exists (xem phụ lục MONGODB.md).
  */
 function classifyAttachment(type, metadata, content) {
-    const mime = metadata && metadata.mimetype ? String(metadata.mimetype) : '';
+    const mime = metadata && metadata.mimetype ? String(metadata.mimetype).toLowerCase() : '';
+    const filename = metadata && metadata.filename ? String(metadata.filename).toLowerCase() : (content || '').toLowerCase();
 
     if (type === 'media' || type === 'file') {
-        if (mime.startsWith('image/')) return 'image';
-        if (mime.startsWith('video/')) return 'video';
+        if (mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(filename)) return 'image';
+        if (mime.startsWith('video/') || /\.(mp4|webm|ogg|mov|mkv|avi)$/i.test(filename)) return 'video';
         return 'file';
     }
 
@@ -266,9 +267,31 @@ function chatService(db) {
 
         const senderId = String(sender.id);
 
-        // Người ngoài phòng không được gửi vào. Bản cũ không kiểm tra chỗ này: biết
-        // conversation_id là gửi được, dù không phải thành viên.
-        if (senderId !== 'system' && !conv.members.some((m) => m.userId === senderId)) {
+        // Người ngoài phòng không được gửi vào. Admin có toàn quyền trên các kênh
+        let isSenderAdmin = false;
+        if (senderId !== 'system' && ObjectId.isValid(senderId)) {
+            const senderUser = await db.collection('users').findOne({ _id: new ObjectId(senderId) });
+            if (senderUser && ['SUPER_ADMIN', 'ADMIN'].includes(senderUser.role)) {
+                isSenderAdmin = true;
+                if (!conv.members.some((m) => m.userId === senderId)) {
+                    const adminMember = {
+                        userId: senderId,
+                        userName: senderUser.fullName || sender.name || 'Quản trị viên',
+                        avatar: senderUser.avatar || sender.avatar || null,
+                        role: 'admin',
+                        joinedAt: new Date(),
+                        lastReadAt: new Date(),
+                    };
+                    conv.members.push(adminMember);
+                    await conversations.updateOne(
+                        { _id: conversationId },
+                        { $push: { members: adminMember } },
+                    );
+                }
+            }
+        }
+
+        if (senderId !== 'system' && !conv.members.some((m) => m.userId === senderId) && !isSenderAdmin) {
             return { error: 'forbidden' };
         }
 

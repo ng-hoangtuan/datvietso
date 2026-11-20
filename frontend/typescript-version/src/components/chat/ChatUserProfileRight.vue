@@ -19,6 +19,17 @@ const refreshAttachments = () => {
 
 onMounted(refreshAttachments)
 watch(() => store.activeRoomId, refreshAttachments)
+watch(() => store.isProfileRightOpen, isOpen => {
+  if (isOpen && store.activeRoomId) refreshAttachments()
+})
+
+const extractUrl = (text: string) => {
+  if (!text) return ''
+  const m = text.match(/(?:https?:\/\/|www\.)[^\s]+/i)
+  if (!m) return ''
+  const url = m[0]
+  return url.startsWith('http') ? url : `https://${url}`
+}
 
 // Các mục đang mở (dạng sổ xuống giống Zalo, có thể mở nhiều mục cùng lúc)
 type SectionKey = 'members' | 'media' | 'files' | 'links'
@@ -146,6 +157,51 @@ const isOwner = computed(() => store.activeRoom.myRole === 'owner')
 const isAdmin = computed(() => store.activeRoom.myRole === 'admin')
 const canManageMembers = computed(() => isOwner.value || isAdmin.value)
 
+// Quyền Quản trị viên hệ thống (có quyền gán/gỡ nhãn phòng ban cho bất kỳ ai)
+const isSystemAdmin = computed(() =>
+  ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(store.currentUser.role || ''))
+
+// Dialog Gán nhãn phòng ban cho nhân sự (Docs/chat.md mục 3.2 & 3.3)
+const isTagDialogOpen = ref(false)
+const selectedTagUser = ref<any>(null)
+const editingUserTags = ref<string[]>([])
+const savingTags = ref(false)
+
+const openTagDialog = (member: any) => {
+  selectedTagUser.value = member
+  const contact = store.contactList.find(c => String(c.userId) === String(member.userId))
+  editingUserTags.value = contact?.tags ? [...contact.tags] : (member.tags ? [...member.tags] : [])
+  isTagDialogOpen.value = true
+}
+
+const saveUserTags = async () => {
+  if (!selectedTagUser.value) return
+  savingTags.value = true
+  await run(() => store.updateUserTags(selectedTagUser.value.userId, editingUserTags.value))
+  savingTags.value = false
+  isTagDialogOpen.value = false
+}
+
+const memberTags = (userId: string) => {
+  const contact = store.contactList.find(c => String(c.userId) === String(userId))
+  return contact?.tags || []
+}
+
+const tagColor = (code?: string | null) => {
+  if (!code) return 'primary'
+  const tag = store.departmentTags.find(t => t.code.toUpperCase() === code.toUpperCase())
+  return tag?.color || 'secondary'
+}
+
+// Cập nhật chính sách xem lịch sử cuộc trò chuyện (Docs/chat.md mục 3.3)
+const isUpdatingPolicy = ref(false)
+const changeHistoryPolicy = async (policy: 'ALL' | 'FROM_JOINED') => {
+  if (!store.activeRoomId) return
+  isUpdatingPolicy.value = true
+  await run(() => store.updateConversationSettings(store.activeRoomId, policy))
+  isUpdatingPolicy.value = false
+}
+
 // Helper màu sắc vai trò
 const getRoleColor = (role?: GroupRole) => {
   switch (role) {
@@ -193,6 +249,71 @@ const openUrl = (url?: string) => {
         </div>
         <div v-if="store.activeRoom.isGroup" class="text-caption text-medium-emphasis">
           {{ store.activeRoom.members.length }} thành viên
+        </div>
+
+        <!-- Phân loại kênh chat (Docs/chat.md mục 3.1 & 3.2) -->
+        <div class="mt-2 d-flex justify-center gap-1 flex-wrap">
+          <v-chip
+            v-if="store.activeRoom.channelType === 'general'"
+            size="small"
+            color="primary"
+            variant="flat"
+          >
+            Kênh Toàn công ty
+          </v-chip>
+          <v-chip
+            v-else-if="store.activeRoom.channelType === 'department' && store.activeRoom.departmentTag"
+            size="small"
+            :color="tagColor(store.activeRoom.departmentTag)"
+            variant="tonal"
+          >
+            Kênh phòng ban [{{ store.activeRoom.departmentTag }}]
+          </v-chip>
+          <v-chip
+            v-else-if="store.activeRoom.channelType === 'customer_support'"
+            size="small"
+            color="cyan"
+            variant="tonal"
+          >
+            Hỗ trợ Khách hàng
+          </v-chip>
+        </div>
+
+        <!-- Cài đặt chính sách xem lịch sử (Docs/chat.md mục 3.3) -->
+        <div v-if="store.activeRoom.isGroup" class="mt-3 text-left pa-2 rounded border" style="background-color: rgba(var(--v-theme-on-surface), 0.03);">
+          <div class="d-flex align-center justify-space-between mb-1">
+            <span class="text-caption font-weight-bold">Chính sách lịch sử:</span>
+            <v-chip size="x-small" :color="store.activeRoom.historyPolicy === 'FROM_JOINED' ? 'warning' : 'info'" variant="tonal">
+              {{ store.activeRoom.historyPolicy === 'FROM_JOINED' ? 'Từ khi vào' : 'Toàn bộ' }}
+            </v-chip>
+          </div>
+          <div class="text-caption text-medium-emphasis mb-2" style="font-size: 11px;">
+            {{ store.activeRoom.historyPolicy === 'FROM_JOINED'
+              ? 'Nhân sự mới chỉ đọc tin từ mốc thời gian tham gia.'
+              : 'Nhân sự mới được xem toàn bộ lịch sử trao đổi.' }}
+          </div>
+          <div v-if="canManageMembers" class="d-flex gap-1">
+            <v-btn
+              size="x-small"
+              :variant="store.activeRoom.historyPolicy !== 'FROM_JOINED' ? 'flat' : 'outlined'"
+              color="primary"
+              :loading="isUpdatingPolicy"
+              class="text-none"
+              @click="changeHistoryPolicy('ALL')"
+            >
+              Toàn bộ
+            </v-btn>
+            <v-btn
+              size="x-small"
+              :variant="store.activeRoom.historyPolicy === 'FROM_JOINED' ? 'flat' : 'outlined'"
+              color="warning"
+              :loading="isUpdatingPolicy"
+              class="text-none"
+              @click="changeHistoryPolicy('FROM_JOINED')"
+            >
+              Từ khi vào
+            </v-btn>
+          </div>
         </div>
 
         <!-- Đổi tên nhóm / ảnh đại diện — Task 1.4, chỉ Owner và Admin -->
@@ -256,10 +377,36 @@ const openUrl = (url?: string) => {
                   {{ member.name }}
                   <span v-if="String(member.userId) === String(store.currentUser.userId)" class="text-caption text-disabled">(Tôi)</span>
                 </div>
-                <v-chip size="x-small" :color="getRoleColor(member.role)" variant="tonal" class="font-weight-medium mt-1">
-                  {{ getRoleText(member.role) }}
-                </v-chip>
+                <div class="d-flex align-center gap-1 flex-wrap mt-1">
+                  <v-chip size="x-small" :color="getRoleColor(member.role)" variant="tonal" class="font-weight-medium">
+                    {{ getRoleText(member.role) }}
+                  </v-chip>
+                  <v-chip
+                    v-for="t in memberTags(member.userId)"
+                    :key="t"
+                    size="x-small"
+                    :color="tagColor(t)"
+                    variant="tonal"
+                    class="font-weight-medium"
+                  >
+                    {{ t }}
+                  </v-chip>
+                </div>
               </div>
+
+              <!-- Nút gán nhãn phòng ban (Admin/HR) -->
+              <v-tooltip v-if="isSystemAdmin" text="Gán nhãn phòng ban" location="left">
+                <template #activator="{ props: tipProps }">
+                  <v-btn
+                    v-bind="tipProps"
+                    icon="ri-price-tag-3-line"
+                    size="x-small"
+                    variant="text"
+                    color="primary"
+                    @click="openTagDialog(member)"
+                  />
+                </template>
+              </v-tooltip>
 
               <!-- Menu phân quyền / nhường quyền (Task 1.4: Chỉ Owner) -->
               <v-menu v-if="isOwner && String(member.userId) !== String(store.currentUser.userId)" location="bottom end">
@@ -421,7 +568,8 @@ const openUrl = (url?: string) => {
             <div
               v-for="l in sharedLinks"
               :key="l.id"
-              class="item-row d-flex align-center"
+              class="item-row d-flex align-center cursor-pointer"
+              @click="l.type === 'location' && l.metadata?.lat ? openUrl(`https://maps.google.com/?q=${l.metadata.lat},${l.metadata.lng}`) : openUrl(extractUrl(l.content))"
             >
               <v-avatar color="info" variant="tonal" size="34" rounded="lg" class="mr-2 flex-shrink-0">
                 <v-icon :icon="l.type === 'location' ? 'ri-map-pin-line' : 'ri-links-line'" size="18" />
@@ -441,6 +589,16 @@ const openUrl = (url?: string) => {
                 variant="text"
                 :href="`https://maps.google.com/?q=${l.metadata.lat},${l.metadata.lng}`"
                 target="_blank"
+                @click.stop
+              />
+              <v-btn
+                v-else-if="extractUrl(l.content)"
+                icon="ri-external-link-line"
+                size="x-small"
+                variant="text"
+                :href="extractUrl(l.content)"
+                target="_blank"
+                @click.stop
               />
             </div>
 
@@ -595,6 +753,55 @@ const openUrl = (url?: string) => {
             @click="handleAddMembers"
           >
             Thêm vào nhóm
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Dialog Gán nhãn phòng ban cho nhân sự (Docs/chat.md mục 3.2 & 3.3) -->
+    <v-dialog v-model="isTagDialogOpen" max-width="450">
+      <v-card class="rounded-lg">
+        <v-card-title class="pa-4 d-flex align-center justify-space-between border-b">
+          <span class="text-subtitle-1 font-weight-bold">
+            Gán nhãn phòng ban: {{ selectedTagUser?.name }}
+          </span>
+          <v-btn icon="ri-close-line" variant="text" size="small" @click="isTagDialogOpen = false" />
+        </v-card-title>
+        <v-card-text class="pa-4">
+          <div class="text-caption text-medium-emphasis mb-3">
+            Chọn các nhãn phòng ban (quan hệ N-N) áp dụng cho nhân sự này. Hệ thống sẽ tự động đồng bộ và cấp/thu hồi quyền truy cập kênh phòng ban Real-time.
+          </div>
+
+          <div class="d-flex flex-column gap-2">
+            <v-checkbox
+              v-for="tag in store.departmentTags"
+              :key="tag.code"
+              v-model="editingUserTags"
+              :value="tag.code"
+              density="compact"
+              hide-details
+            >
+              <template #label>
+                <div class="d-flex align-center gap-2">
+                  <v-chip size="x-small" :color="tag.color" variant="flat" class="font-weight-bold">
+                    {{ tag.code }}
+                  </v-chip>
+                  <span class="text-body-2 font-weight-medium">{{ tag.name }}</span>
+                  <span v-if="tag.description" class="text-caption text-medium-emphasis">
+                    - {{ tag.description }}
+                  </span>
+                </div>
+              </template>
+            </v-checkbox>
+          </div>
+        </v-card-text>
+        <v-divider />
+        <v-card-actions class="px-4 py-3 justify-end gap-2">
+          <v-btn variant="outlined" color="grey" @click="isTagDialogOpen = false">
+            Hủy
+          </v-btn>
+          <v-btn color="primary" :loading="savingTags" @click="saveUserTags">
+            Lưu thay đổi
           </v-btn>
         </v-card-actions>
       </v-card>

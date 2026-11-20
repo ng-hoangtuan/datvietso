@@ -33,6 +33,22 @@ export const routes = [
       //   component: () => import('@/pages/form-layouts.vue'),
       // },
       {
+        path: 'crm',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/customers',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/kanban',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/deals',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
         path: 'chat',
         component: () => import('@/pages/chat.vue'),
       },
@@ -47,6 +63,10 @@ export const routes = [
       {
         path: 'assets',
         component: () => import('@/pages/assets.vue'),
+      },
+      {
+        path: 'permissions',
+        component: () => import('@/pages/permissions.vue'),
       },
     ],
   },

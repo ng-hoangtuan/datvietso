@@ -1,22 +1,22 @@
 const express = require('express');
 const { getClient } = require('../db/mongo');
 const { assetService, AssetError, toId } = require('../services/assets');
+const { poolLicenseService } = require('../services/poolLicense');
 const { decrypt, maskKey, isConfigured } = require('../services/assetCrypto');
 const { blockInDemo, isDemoMode } = require('../middleware/auth');
 
 /**
- * Kho tài sản: thiết bị vật lý và tài sản số.
+ * Kho tài sản: thiết bị vật lý, tài sản số và Kho Key / License (Pool Key).
  *
- * Nghiệp vụ nằm ở `services/assets.js`; file này lo kiểm tra quyền, dựng
- * response và biến `AssetError` thành mã HTTP.
- *
- * Phiếu cấp phát ở `routes/assignments.js`, offboarding ở `routes/employees.js`
- * — tách theo đúng ba nhóm URL mà đặc tả mục 5.1 đặt ra.
+ * Nghiệp vụ nằm ở `services/assets.js` và `services/poolLicense.js`; file này lo kiểm tra quyền,
+ * dựng response và xử lý các luồng cấp phát tập trung (Push model) theo Docs/assets.md.
  */
-module.exports = function (db) {
+module.exports = function (db, io) {
     const router = express.Router();
     const svc = assetService(db);
+    const poolSvc = poolLicenseService(db, io);
     const users = db.collection('users');
+    const crmCustomers = db.collection('crmCustomers');
 
     /** Bọc handler async: lỗi nghiệp vụ ra đúng status, lỗi lạ thì 500 + log. */
     const handle = (fn) => async (req, res) => {
@@ -46,10 +46,13 @@ module.exports = function (db) {
      * Xem Docs/danh-gia-dac-ta-tai-san-so.md mục 2.1.
      */
     async function requireActor(req, roles = null) {
-        const actorId = toId(req.body?.actorId || req.query?.actorId);
+        const actorId = toId(req.body?.actorId || req.query?.actorId || req.headers?.['x-user-id']);
         if (!actorId) throw new AssetError('Thiếu actorId — không xác định được người thao tác', 401);
 
-        const u = await users.findOne({ _id: actorId }, { projection: { fullName: 1, role: 1, status: 1 } });
+        const u = await users.findOne(
+            { _id: actorId },
+            { projection: { fullName: 1, role: 1, status: 1, email: 1, userType: 1, tags: 1 } }
+        );
         if (!u) throw new AssetError('Người thao tác không tồn tại', 401);
         if (u.status !== 'ACTIVE') throw new AssetError('Tài khoản đang bị khóa', 403);
 
@@ -60,7 +63,14 @@ module.exports = function (db) {
             );
         }
 
-        return { id: u._id, name: u.fullName, role: u.role };
+        return {
+            id: u._id,
+            name: u.fullName,
+            role: u.role,
+            email: u.email,
+            userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+            tags: u.tags || [],
+        };
     }
 
     const IT_ROLES = ['SUPER_ADMIN', 'ADMIN'];
@@ -741,6 +751,137 @@ module.exports = function (db) {
             actorName: l.actorName,
             details: l.details,
             createdAt: l.createdAt,
+        })));
+    }));
+
+    // =======================================================================
+    // PHÂN HỆ KHO KEY & ĐIỀU PHỐI LICENSE (POOL KEY) — Docs/assets.md
+    // =======================================================================
+
+    // 1. GET /api/assets/pool-summary — Tổng quan tồn kho Pool Key theo vòng đời
+    router.get('/pool-summary', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const data = await poolSvc.getPoolSummary();
+        res.json(data);
+    }));
+
+    // 2. GET /api/assets/pool-keys — Danh sách chi tiết các Key trong Pool (phân quyền xem)
+    router.get('/pool-keys', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const data = await poolSvc.getPoolKeys(req.query, actor);
+        res.json(data);
+    }));
+
+    // 3. POST /api/assets/pool-keys/import — Nhập Key mới vào Pool (Độc quyền Admin)
+    router.post('/pool-keys/import', handle(async (req, res) => {
+        const actor = await requireActor(req, IT_ROLES);
+        const { digitalAssetId, keys, label } = req.body;
+        const result = await poolSvc.importKeysToPool(digitalAssetId, keys, actor, label);
+        res.status(201).json(result);
+    }));
+
+    // 4. GET /api/assets/license-requests — Danh sách Yêu cầu & Cấp phát License
+    router.get('/license-requests', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const data = await poolSvc.getLicenseRequests(req.query, actor);
+        res.json(data);
+    }));
+
+    // 5. POST /api/assets/license-requests — Tạo yêu cầu License
+    router.post('/license-requests', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const doc = await poolSvc.createLicenseRequest(req.body, actor);
+        res.status(201).json(doc);
+    }));
+
+    // 6. POST /api/assets/license-requests/:id/assign-member — Kịch bản A: IT Lead phân công IT Member
+    router.post('/license-requests/:id/assign-member', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { memberId, note } = req.body;
+        const result = await poolSvc.assignMemberToRequest(req.params.id, memberId, actor, note);
+        res.json(result);
+    }));
+
+    // 7. POST /api/assets/license-requests/:id/allocate-key — Kịch bản A: Admin xuất Key từ Pool cho IT Member
+    router.post('/license-requests/:id/allocate-key', handle(async (req, res) => {
+        const actor = await requireActor(req, IT_ROLES);
+        const { digitalAssetId, keyId } = req.body;
+        const result = await poolSvc.allocateKeyToRequest(req.params.id, digitalAssetId, keyId, actor);
+        res.json(result);
+    }));
+
+    // 8. POST /api/assets/license-requests/direct-dispatch — Kịch bản B: Admin trực tiếp điều phối gộp
+    router.post('/license-requests/direct-dispatch', handle(async (req, res) => {
+        const actor = await requireActor(req, IT_ROLES);
+        const result = await poolSvc.directDispatch(req.body, actor);
+        res.status(201).json(result);
+    }));
+
+    // 9. POST /api/assets/license-requests/:id/reassign — Điều chuyển nhân sự (chống xung đột)
+    router.post('/license-requests/:id/reassign', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { newMemberId, reason } = req.body;
+        const result = await poolSvc.reassignRequest(req.params.id, newMemberId, actor, reason);
+        res.json(result);
+    }));
+
+    // 10. POST /api/assets/license-requests/:id/activate — Kích hoạt & đối soát (IT Member)
+    router.post('/license-requests/:id/activate', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const result = await poolSvc.activateLicense(req.params.id, actor);
+        res.json(result);
+    }));
+
+    // 11. POST /api/assets/license-requests/:id/return-key — Thu hồi Key về Pool (Admin)
+    router.post('/license-requests/:id/return-key', handle(async (req, res) => {
+        const actor = await requireActor(req, IT_ROLES);
+        const { reason } = req.body;
+        const result = await poolSvc.returnKeyToPool(req.params.id, actor, reason);
+        res.json(result);
+    }));
+
+    // 12. POST /api/assets/license-requests/:id/reveal-key — Giải mã xem Key thật
+    router.post('/license-requests/:id/reveal-key', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const result = await poolSvc.revealRequestKey(req.params.id, actor);
+        res.json(result);
+    }));
+
+    // 13. GET /api/assets/license-helpers/members — Danh sách nhân viên IT để chọn gán việc
+    router.get('/license-helpers/members', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const itUsers = await users.find({
+            $or: [
+                { role: { $in: ['IT', 'IT_LEAD', 'IT_MEMBER'] } },
+                { tags: { $in: ['IT', 'TECH'] } },
+            ],
+            status: 'ACTIVE',
+        }).project({ fullName: 1, email: 1, role: 1, tags: 1, employeeCode: 1, avatar: 1 }).toArray();
+
+        res.json(itUsers.map((u) => ({
+            id: String(u._id),
+            name: u.fullName,
+            email: u.email,
+            role: u.role,
+            avatar: u.avatar || null,
+        })));
+    }));
+
+    // 14. GET /api/assets/license-helpers/customers — Danh sách khách hàng CRM
+    router.get('/license-helpers/customers', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const customers = await crmCustomers.find({ status: { $ne: 'INACTIVE' } })
+            .project({ code: 1, companyName: 1, contactName: 1, email: 1, phone: 1, assignedTo: 1 })
+            .toArray();
+
+        res.json(customers.map((c) => ({
+            id: String(c._id),
+            code: c.code,
+            name: c.companyName || c.contactName || 'Doanh Nghiệp',
+            contactName: c.contactName,
+            email: c.email,
+            phone: c.phone,
+            assignedTo: c.assignedTo ? String(c.assignedTo) : null,
         })));
     }));
 

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useChatStore } from './useChatStore'
+import { usePermissionStore } from './usePermissionStore'
 import { API_BASE } from '@/utils/api'
 
 export interface AuthUser {
@@ -114,6 +115,7 @@ export const useAuthStore = defineStore('auth', () => {
   // Khởi tạo đồng bộ nếu đã có session
   if (user.value) {
     syncWithChatStore(user.value)
+    usePermissionStore().fetchMyPermissions()
   }
 
   // Đăng nhập bằng employee_code và mật khẩu
@@ -149,8 +151,9 @@ export const useAuthStore = defineStore('auth', () => {
         sessionStorage.setItem('dvs_user', JSON.stringify(data.user))
       }
 
-      // Đồng bộ sang Chat store
+      // Đồng bộ sang Chat store và Permission store
       syncWithChatStore(data.user)
+      usePermissionStore().fetchMyPermissions()
 
       return data.user
     } catch (err: any) {

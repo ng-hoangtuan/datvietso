@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useChatStore, type ChatRoom } from '@/stores/useChatStore'
 
 const emit = defineEmits<{
@@ -6,6 +7,27 @@ const emit = defineEmits<{
 }>()
 
 const store = useChatStore()
+
+const isCustomer = computed(() =>
+  store.currentUser.userType === 'CUSTOMER' || store.currentUser.role === 'CUSTOMER')
+
+const hasCustomerSupportAccess = computed(() => {
+  const role = (store.currentUser.role || '').toUpperCase()
+  const isSysAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role)
+  if (isSysAdmin) return true
+
+  const isIT = ['IT', 'IT_LEAD', 'IT_MEMBER'].includes(role)
+    || (store.currentUser.tags || []).some(t => ['IT', 'TECH'].includes(t.toUpperCase()))
+  if (isIT) return false
+
+  return isCustomer.value || store.chatRooms.some(r => r.channelType === 'customer_support')
+})
+
+const tagColor = (code?: string | null) => {
+  if (!code) return 'primary'
+  const tag = store.departmentTags.find(t => t.code.toUpperCase() === code.toUpperCase())
+  return tag?.color || 'secondary'
+}
 
 /**
  * Dòng xem trước dưới tên phòng.
@@ -53,7 +75,7 @@ const partnerId = (room: ChatRoom) =>
           clearable
           class="flex-grow-1"
         />
-        <v-tooltip text="Tạo nhóm chat mới" location="bottom">
+        <v-tooltip v-if="!isCustomer" text="Tạo nhóm chat mới" location="bottom">
           <template #activator="{ props: tipProps }">
             <v-btn
               v-bind="tipProps"
@@ -67,11 +89,54 @@ const partnerId = (room: ChatRoom) =>
         </v-tooltip>
       </div>
 
-      <!-- Trạng thái kết nối realtime: mất socket thì tin nhắn không gửi được,
-           người dùng cần biết ngay thay vì gõ xong mới thấy lỗi -->
+      <!-- Phân loại kênh (Docs/chat.md mục 3.1 & 3.2) - Chỉ hiện với nhân sự nội bộ -->
+      <div v-if="!isCustomer" class="d-flex align-center gap-1 overflow-x-auto pb-1 category-chips-wrapper">
+        <v-chip
+          size="x-small"
+          :variant="store.selectedCategory === 'ALL' ? 'flat' : 'tonal'"
+          :color="store.selectedCategory === 'ALL' ? 'primary' : 'default'"
+          class="cursor-pointer font-weight-medium flex-shrink-0"
+          @click="store.selectedCategory = 'ALL'"
+        >
+          Tất cả
+        </v-chip>
+        <v-chip
+          size="x-small"
+          :variant="store.selectedCategory === 'CHANNELS' ? 'flat' : 'tonal'"
+          :color="store.selectedCategory === 'CHANNELS' ? 'primary' : 'default'"
+          class="cursor-pointer font-weight-medium flex-shrink-0"
+          @click="store.selectedCategory = 'CHANNELS'"
+        >
+          <v-icon icon="ri-building-line" size="12" class="mr-1" />
+          Kênh phòng ban
+        </v-chip>
+        <v-chip
+          size="x-small"
+          :variant="store.selectedCategory === 'DIRECT_GROUP' ? 'flat' : 'tonal'"
+          :color="store.selectedCategory === 'DIRECT_GROUP' ? 'primary' : 'default'"
+          class="cursor-pointer font-weight-medium flex-shrink-0"
+          @click="store.selectedCategory = 'DIRECT_GROUP'"
+        >
+          <v-icon icon="ri-user-voice-line" size="12" class="mr-1" />
+          Trực tiếp & Nhóm
+        </v-chip>
+        <v-chip
+          v-if="hasCustomerSupportAccess"
+          size="x-small"
+          :variant="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'flat' : 'tonal'"
+          :color="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'primary' : 'default'"
+          class="cursor-pointer font-weight-medium flex-shrink-0"
+          @click="store.selectedCategory = 'CUSTOMER_SUPPORT'"
+        >
+          <v-icon icon="ri-customer-service-2-line" size="12" class="mr-1" />
+          Hỗ trợ KH
+        </v-chip>
+      </div>
+
+      <!-- Trạng thái kết nối realtime -->
       <div
         v-if="!store.isConnected"
-        class="d-flex align-center gap-1 text-caption text-warning font-weight-medium"
+        class="d-flex align-center gap-1 text-caption text-warning font-weight-medium mt-1"
       >
         <v-icon icon="ri-wifi-off-line" size="14" />
         Đang kết nối lại tới server chat...
@@ -110,9 +175,20 @@ const partnerId = (room: ChatRoom) =>
 
             <v-list-item-title class="font-weight-bold text-body-2 d-flex align-center justify-space-between">
               <span class="text-truncate">{{ user.name }}</span>
-              <v-chip size="x-small" color="primary" variant="tonal" class="ml-1">
-                {{ user.employeeCode || 'DVS' }}
-              </v-chip>
+              <div class="d-flex align-center gap-1 flex-shrink-0">
+                <v-chip
+                  v-for="t in (user.tags || [])"
+                  :key="t"
+                  size="x-small"
+                  :color="tagColor(t)"
+                  variant="tonal"
+                >
+                  {{ t }}
+                </v-chip>
+                <v-chip size="x-small" color="primary" variant="tonal" class="ml-1">
+                  {{ user.employeeCode || 'DVS' }}
+                </v-chip>
+              </div>
             </v-list-item-title>
 
             <v-list-item-subtitle class="text-caption text-medium-emphasis text-truncate mt-1">
@@ -158,7 +234,7 @@ const partnerId = (room: ChatRoom) =>
           class="py-3 px-3 border-b cursor-pointer transition-all room-item"
           @click="store.selectRoom(room.id)"
         >
-          <!-- Avatar kèm Badge Trạng thái Online/Offline (Task 1.2) -->
+          <!-- Avatar kèm Badge Trạng thái Online/Offline -->
           <template #prepend>
             <div class="position-relative mr-3">
               <v-avatar size="44">
@@ -179,9 +255,9 @@ const partnerId = (room: ChatRoom) =>
             </div>
           </template>
 
-          <!-- Tên phòng & Thời gian & Icon Ghim (Task 2.3) -->
+          <!-- Tên phòng & Thời gian & Icon Ghim & Badge Nhãn Phòng Ban (Docs/chat.md 3.1, 3.2) -->
           <v-list-item-title class="font-weight-bold d-flex justify-space-between align-center">
-            <div class="d-flex align-center gap-1 text-truncate">
+            <div class="d-flex align-center gap-1 text-truncate flex-grow-1" style="min-width: 0;">
               <!-- Biểu tượng Ghim nếu phòng được ghim -->
               <v-icon
                 v-if="room.isPinned"
@@ -191,6 +267,40 @@ const partnerId = (room: ChatRoom) =>
                 class="flex-shrink-0"
               />
               <span class="text-truncate text-body-2 font-weight-bold">{{ room.name }}</span>
+
+              <!-- Badge Toàn công ty (Kênh chung) -->
+              <v-chip
+                v-if="room.channelType === 'general'"
+                size="x-small"
+                :color="String(store.activeRoomId) === String(room.id) ? 'white' : 'primary'"
+                :variant="String(store.activeRoomId) === String(room.id) ? 'flat' : 'tonal'"
+                class="channel-badge channel-badge-general font-weight-bold ml-1 flex-shrink-0"
+                :class="String(store.activeRoomId) === String(room.id) ? 'active-general-badge' : ''"
+              >
+                Toàn cty
+              </v-chip>
+
+              <!-- Badge Nhãn phòng ban (TECH, SALES, HR, LEAD) -->
+              <v-chip
+                v-else-if="room.channelType === 'department' && room.departmentTag"
+                size="x-small"
+                :color="tagColor(room.departmentTag)"
+                variant="tonal"
+                class="channel-badge font-weight-bold ml-1 flex-shrink-0"
+              >
+                {{ room.departmentTag }}
+              </v-chip>
+
+              <!-- Badge Hỗ trợ Khách hàng -->
+              <v-chip
+                v-else-if="room.channelType === 'customer_support'"
+                size="x-small"
+                color="cyan"
+                variant="tonal"
+                class="channel-badge font-weight-bold ml-1 flex-shrink-0"
+              >
+                Hỗ trợ KH
+              </v-chip>
             </div>
             <span class="text-caption text-medium-emphasis flex-shrink-0 ml-1">
               {{ room.lastMessage?.time || '' }}
@@ -208,7 +318,7 @@ const partnerId = (room: ChatRoom) =>
             </span>
 
             <div class="d-flex align-center gap-1">
-              <!-- Nút toggle Pin nhanh khi hover (Task 2.3) -->
+              <!-- Nút toggle Pin nhanh khi hover -->
               <v-btn
                 icon
                 size="x-small"
@@ -220,7 +330,7 @@ const partnerId = (room: ChatRoom) =>
                 <v-icon :icon="room.isPinned ? 'ri-pushpin-2-fill' : 'ri-pushpin-line'" size="14" />
               </v-btn>
 
-              <!-- Badge có người nhắc tên mình (Task 4.1) — đứng trước số chưa đọc -->
+              <!-- Badge có người nhắc tên mình -->
               <v-tooltip :text="`${room.mentionCount} tin nhắc đến bạn`" location="left">
                 <template #activator="{ props: tipProps }">
                   <v-chip
@@ -235,7 +345,7 @@ const partnerId = (room: ChatRoom) =>
                 </template>
               </v-tooltip>
 
-              <!-- Số tin chưa đọc (bền qua F5: lastReadAt lưu trong DB) -->
+              <!-- Số tin chưa đọc -->
               <v-chip
                 v-if="room.unreadCount > 0"
                 color="error"
@@ -275,7 +385,27 @@ const partnerId = (room: ChatRoom) =>
 .gap-1 { gap: 4px; }
 .gap-2 { gap: 8px; }
 
-/* Status Indicator Dot (Task 1.2) */
+.category-chips-wrapper {
+  scrollbar-width: none;
+}
+.category-chips-wrapper::-webkit-scrollbar {
+  display: none;
+}
+
+.channel-badge {
+  font-size: 10px !important;
+  height: 18px !important;
+  padding: 0 4px !important;
+}
+
+.active-general-badge {
+  background-color: #ffffff !important;
+  color: #7367f0 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15) !important;
+}
+
+/* Status Indicator Dot */
 .status-indicator {
   position: absolute;
   bottom: 0;

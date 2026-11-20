@@ -1,11 +1,22 @@
 <script lang="ts" setup>
 import type { NavGroup } from '@layouts/types'
+import { ref, watchEffect } from 'vue'
+import { useRoute } from 'vue-router'
 
-defineProps<{
+const props = defineProps<{
   item: Omit<NavGroup, 'children'>
 }>()
 
+const route = useRoute()
 const isOpen = ref(false)
+
+watchEffect(() => {
+  if (props.item.title === 'CRM' && route.path.includes('/crm')) {
+    isOpen.value = true
+  } else if (props.item.title === 'Dashboards' && (route.path.includes('/dashboard') || route.path === '/')) {
+    isOpen.value = true
+  }
+})
 </script>
 
 <template>

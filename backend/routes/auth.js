@@ -33,10 +33,12 @@ module.exports = function (db) {
         avatar: u.avatar
             || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.fullName)}`,
         role: u.role,
+        userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+        tags: u.tags || [],
         department: (u.employee && u.employee.department && u.employee.department.name)
-            || 'Phòng Kỹ Thuật',
+            || (u.userType === 'CUSTOMER' || u.role === 'CUSTOMER' ? 'Khách hàng' : 'Phòng Kỹ Thuật'),
         position: (u.employee && u.employee.position && u.employee.position.title)
-            || 'Nhân sự',
+            || (u.userType === 'CUSTOMER' || u.role === 'CUSTOMER' ? 'Đại diện Khách hàng' : 'Nhân sự'),
     });
 
     // 1. POST /api/auth/login - Đăng nhập bằng employee_code và mật khẩu

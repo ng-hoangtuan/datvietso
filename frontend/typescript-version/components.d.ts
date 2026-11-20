@@ -20,6 +20,7 @@ declare module 'vue' {
     HandoverDrawer: typeof import('./src/components/assets/HandoverDrawer.vue')['default']
     MoreBtn: typeof import('./src/@core/components/MoreBtn.vue')['default']
     PhysicalAssetTable: typeof import('./src/components/assets/PhysicalAssetTable.vue')['default']
+    PoolLicenseManagement: typeof import('./src/components/assets/PoolLicenseManagement.vue')['default']
     RevealSecretDialog: typeof import('./src/components/assets/RevealSecretDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
