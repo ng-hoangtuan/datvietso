@@ -41,9 +41,6 @@ const handleOpenCreateRequest = () => {
     <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
       <div>
         <h4 class="text-subtitle-1 font-weight-bold mb-0">Quản lý Bản quyền &amp; Kho Key License</h4>
-        <div class="text-caption text-medium-emphasis">
-          Kho Key (Pool Key), điều phối license và theo dõi bản quyền bán cho khách hàng
-        </div>
       </div>
 
       <div class="d-flex flex-wrap gap-1">

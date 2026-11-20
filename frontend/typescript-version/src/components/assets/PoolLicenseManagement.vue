@@ -239,7 +239,13 @@ const handleActivate = async (req: LicenseRequestItem) => {
   if (!confirm(`Xác nhận bạn đã kích hoạt và đối soát thành công license cho khách hàng "${req.customerName}"?`)) return
   isSubmitting.value = true
   try {
-    await store.activateLicense(req.id)
+    const ok = await store.activateLicense(req.id)
+    if (!ok && store.lastError) {
+      alert(store.lastError)
+    }
+  }
+  catch (e: any) {
+    alert(e?.message || 'Lỗi kích hoạt license')
   }
   finally {
     isSubmitting.value = false

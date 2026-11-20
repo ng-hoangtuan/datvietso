@@ -257,6 +257,23 @@ module.exports = function calendarRoutes(db, io) {
         return res.status(400).json({ error: 'Tiêu đề, thời gian bắt đầu và kết thúc là bắt buộc' });
       }
 
+      const start = new Date(startTime);
+      const end = new Date(endTime);
+      const now = new Date();
+
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+        return res.status(400).json({ error: 'Thời gian bắt đầu hoặc kết thúc không hợp lệ' });
+      }
+
+      if (end <= start) {
+        return res.status(400).json({ error: 'Thời gian kết thúc cuộc họp phải sau thời gian bắt đầu' });
+      }
+
+      // Không cho phép đặt lịch phòng họp trong quá khứ (dung sai 2 phút mạng)
+      if (start.getTime() < now.getTime() - 2 * 60 * 1000) {
+        return res.status(400).json({ error: 'Không thể đặt lịch phòng họp trong quá khứ. Vui lòng chọn thời gian từ hiện tại trở đi.' });
+      }
+
       let categorySnapshot = null;
       let validCatId = null;
       if (categoryId && ObjectId.isValid(categoryId)) {
@@ -286,7 +303,6 @@ module.exports = function calendarRoutes(db, io) {
           }))
         : [];
 
-      const now = new Date();
       const newEvent = {
         title: title.trim(),
         description: description ? description.trim() : null,

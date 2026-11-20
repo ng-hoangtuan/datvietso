@@ -31,19 +31,36 @@ function poolLicenseService(db, io) {
         return st;
     };
 
-    /** Ghi log kiểm toán */
+    const ACTION_MAP = {
+        LICENSE_ACTIVATED: 'ACTIVATE',
+        POOL_KEY_ALLOCATED: 'ASSIGN',
+        DIRECT_DISPATCH_COMPLETED: 'ASSIGN',
+        KEY_RETURNED_TO_POOL: 'REVOKE',
+        REASSIGN_COMPLETED: 'ASSIGN',
+        POOL_KEYS_IMPORTED: 'CREATE',
+        POOL_KEY_REVEALED: 'VIEW_SECRET',
+    };
+
+    /** Ghi log kiểm toán (chuẩn hóa schema assetAuditLogs) */
     async function audit(entry) {
-        await auditLogs.insertOne({
-            assetId: entry.assetId || null,
-            assetKind: 'digital',
-            action: entry.action,
-            actorId: entry.actorId || null,
-            actorName: entry.actorName || 'Hệ thống',
-            targetUserId: entry.targetUserId || null,
-            targetUserName: entry.targetUserName || null,
-            metadata: entry.metadata || {},
-            createdAt: new Date(),
-        });
+        try {
+            const assetOid = toId(entry.assetId) || new ObjectId();
+            const rawAction = entry.action || 'UPDATE';
+            const mappedAction = ACTION_MAP[rawAction] || rawAction;
+
+            await auditLogs.insertOne({
+                assetId: assetOid,
+                assetKind: 'digital',
+                action: mappedAction,
+                actorId: toId(entry.actorId),
+                actorName: entry.actorName || 'Hệ thống',
+                details: entry.details || (entry.metadata ? JSON.stringify(entry.metadata) : null),
+                snapshot: entry.metadata || null,
+                createdAt: new Date(),
+            });
+        } catch (err) {
+            console.warn('[PoolLicense] Ghi audit log bỏ qua lỗi:', err.message);
+        }
     }
 
     /** Bắn thông báo Socket.io realtime tới user */
@@ -411,13 +428,13 @@ function poolLicenseService(db, io) {
             }
 
             if (board && board.columns && board.columns.length > 0) {
-                const colId = board.columns[0]._id;
+                const colId = toId(board.columns[0]._id);
                 const cardDoc = {
                     _id: new ObjectId(),
-                    boardId: board._id,
+                    boardId: toId(board._id),
                     columnId: colId,
-                    title: `[License] Kích hoạt ${licenseName} - ${customer.companyName || customer.contactName}`,
-                    description: `Cấp phát và kích hoạt license ${licenseName} cho khách hàng ${customer.companyName}.\nNgười phụ trách: ${member.fullName}.\nThời hạn: ${expiryDate ? expiryDate.toLocaleDateString('vi-VN') : 'Vĩnh viễn'}.`,
+                    title: `[License] Kích hoạt ${licenseName} - ${customer.companyName || customer.contactName || ''}`,
+                    description: `Cấp phát và kích hoạt license ${licenseName} cho khách hàng ${customer.companyName || ''}.\nNgười phụ trách: ${member.fullName || ''}.\nThời hạn: ${expiryDate ? expiryDate.toLocaleDateString('vi-VN') : 'Vĩnh viễn'}.`,
                     priority: 'HIGH',
                     startDate: now,
                     dueDate: new Date(now.getTime() + 7 * 86400000), // hạn chót 7 ngày
@@ -426,16 +443,16 @@ function poolLicenseService(db, io) {
                     position: 0,
                     isCompleted: false,
                     completedAt: null,
-                    assignees: [member.fullName],
+                    assignees: [{ userId: toId(member._id) || new ObjectId(), name: member.fullName || '', avatar: member.avatar || '' }],
                     tagIds: [],
                     checklists: [
-                        { _id: new ObjectId(), title: 'Đối soát yêu cầu khách hàng', isCompleted: false },
-                        { _id: new ObjectId(), title: 'Cài đặt & kích hoạt Key', isCompleted: false },
-                        { _id: new ObjectId(), title: 'Xác nhận hoàn tất trên hệ thống', isCompleted: false },
+                        { _id: new ObjectId(), title: 'Đối soát yêu cầu khách hàng', isCompleted: false, position: 1 },
+                        { _id: new ObjectId(), title: 'Cài đặt & kích hoạt Key', isCompleted: false, position: 2 },
+                        { _id: new ObjectId(), title: 'Xác nhận hoàn tất trên hệ thống', isCompleted: false, position: 3 },
                     ],
                     comments: [],
                     attachments: [],
-                    createdBy: actor.id,
+                    createdBy: toId(actor.id) || new ObjectId(),
                     createdAt: now,
                     updatedAt: now,
                 };
@@ -446,8 +463,8 @@ function poolLicenseService(db, io) {
             // 2. Tạo Calendar Event trên lịch của IT Member phụ trách
             const eventDoc = {
                 _id: new ObjectId(),
-                title: `Triển khai License ${licenseName} - ${customer.companyName}`,
-                description: `Hạn hoàn thành kích hoạt license cho ${customer.companyName}. IT phụ trách: ${member.fullName}.`,
+                title: `Triển khai License ${licenseName} - ${customer.companyName || ''}`,
+                description: `Hạn hoàn thành kích hoạt license cho ${customer.companyName || ''}. IT phụ trách: ${member.fullName || ''}.`,
                 categoryId: null,
                 category: { name: 'Triển Khai Bản Quyền', color: '#7367F0' },
                 startTime: now,
@@ -458,12 +475,12 @@ function poolLicenseService(db, io) {
                 recurrenceRule: 'NONE',
                 recurrenceEnd: null,
                 relatedType: 'LICENSE',
-                relatedId: requestId,
+                relatedId: toId(requestId),
                 attendees: [
-                    { userId: member._id, name: member.fullName, email: member.email, responseStatus: 'ACCEPTED' },
+                    { userId: toId(member._id) || new ObjectId(), name: member.fullName || '', status: 'ACCEPTED', createdAt: now },
                 ],
                 reminders: [],
-                createdBy: actor.id,
+                createdBy: toId(actor.id) || new ObjectId(),
                 createdAt: now,
                 updatedAt: now,
             };
@@ -527,7 +544,7 @@ function poolLicenseService(db, io) {
                     'keyPool.$.customerId': reqDoc.customerId,
                     'keyPool.$.customerName': reqDoc.customerName,
                     'keyPool.$.allocatedAt': now,
-                    'keyPool.$.assignedBy': actor.id,
+                    'keyPool.$.assignedBy': toId(actor.id),
                     'keyPool.$.assignedByName': actor.name,
                     'keyPool.$.expiryDate': expiryDate,
                     updatedAt: now,
@@ -653,7 +670,7 @@ function poolLicenseService(db, io) {
                     'keyPool.$.customerId': cId,
                     'keyPool.$.customerName': customer.companyName,
                     'keyPool.$.allocatedAt': now,
-                    'keyPool.$.assignedBy': actor.id,
+                    'keyPool.$.assignedBy': toId(actor.id),
                     'keyPool.$.assignedByName': actor.name,
                     'keyPool.$.expiryDate': expiryDate,
                     updatedAt: now,
@@ -693,7 +710,7 @@ function poolLicenseService(db, io) {
             scenario: 'SCENARIO_B',
             assignedMemberId: mId,
             assignedMemberName: member.fullName,
-            assignedBy: actor.id,
+            assignedBy: toId(actor.id),
             assignedByName: actor.name,
             assignedByRole: 'Admin',
             reassignHistory: [],
@@ -701,8 +718,8 @@ function poolLicenseService(db, io) {
             allocatedKeyMasked: masked,
             expiryDate,
             activatedAt: null,
-            kanbanCardId,
-            calendarEventId,
+            kanbanCardId: toId(kanbanCardId),
+            calendarEventId: toId(calendarEventId),
             note: note || '[Kịch bản B] Admin điều phối trực tiếp',
             createdAt: now,
             updatedAt: now,
@@ -886,14 +903,14 @@ function poolLicenseService(db, io) {
         if (!reqDoc) throw new Error('Không tìm thấy yêu cầu');
 
         const role = (actor.role || '').toUpperCase();
-        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+        const isAdminOrLead = ['SUPER_ADMIN', 'ADMIN', 'IT_LEAD', 'DEPT_MANAGER'].includes(role);
         const canExecute = await checkUserPermission(db, actor.id, 'license.execute');
-        if (!canExecute && !isAdmin) {
+        if (!canExecute && !isAdminOrLead) {
             throw new Error('Bạn không có quyền kích hoạt / đăng ký Key cho khách (license.execute)!');
         }
 
-        // IT Member chỉ được kích hoạt cho yêu cầu của mình
-        if (!isAdmin && String(reqDoc.assignedMemberId) !== String(actor.id)) {
+        // IT Member chỉ được kích hoạt cho yêu cầu của mình; Admin/IT Lead kích hoạt được mọi yêu cầu
+        if (!isAdminOrLead && reqDoc.assignedMemberId && String(reqDoc.assignedMemberId) !== String(actor.id)) {
             throw new Error('Bạn không phải nhân sự được giao phụ trách yêu cầu này!');
         }
 
@@ -905,30 +922,41 @@ function poolLicenseService(db, io) {
 
         // Cập nhật Key trong Pool sang 'Active'
         if (reqDoc.digitalAssetId && reqDoc.allocatedKeyId) {
-            await digitalAssets.updateOne(
-                { _id: reqDoc.digitalAssetId, 'keyPool.keyId': reqDoc.allocatedKeyId },
-                {
-                    $set: {
-                        'keyPool.$.status': 'Active',
-                        'keyPool.$.activatedAt': now,
-                        updatedAt: now,
-                    },
-                }
-            );
+            const digId = toId(reqDoc.digitalAssetId);
+            const keyOid = toId(reqDoc.allocatedKeyId);
+            if (digId && keyOid) {
+                await digitalAssets.updateOne(
+                    { _id: digId, 'keyPool.keyId': keyOid },
+                    {
+                        $set: {
+                            'keyPool.$.status': 'Active',
+                            'keyPool.$.activatedAt': now,
+                            updatedAt: now,
+                        },
+                    }
+                );
+            }
         }
 
         // Cập nhật Kanban Card hoàn thành
         if (reqDoc.kanbanCardId) {
-            await kanbanCards.updateOne(
-                { _id: reqDoc.kanbanCardId },
-                {
-                    $set: {
-                        isCompleted: true,
-                        completedAt: now,
-                        updatedAt: now,
-                    },
+            try {
+                const kId = toId(reqDoc.kanbanCardId);
+                if (kId) {
+                    await kanbanCards.updateOne(
+                        { _id: kId },
+                        {
+                            $set: {
+                                isCompleted: true,
+                                completedAt: now,
+                                updatedAt: now,
+                            },
+                        }
+                    );
                 }
-            );
+            } catch (kErr) {
+                console.warn('[PoolLicense] Bỏ qua lỗi cập nhật kanban card khi kích hoạt:', kErr.message);
+            }
         }
 
         // Cập nhật License Request

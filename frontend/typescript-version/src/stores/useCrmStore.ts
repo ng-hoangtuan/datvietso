@@ -175,6 +175,48 @@ export const useCrmStore = defineStore('crm', () => {
 
   let socket: Socket | null = null
 
+  // ==========================================================================
+  // HELPER CHỐNG TRÙNG LẶP DỮ LIỆU (DE-DUPLICATION UPSERT)
+  // ==========================================================================
+  const upsertCustomer = (cust: Customer, prepend = true) => {
+    if (!cust || !cust._id) return
+    const id = String(cust._id)
+    const idx = customers.value.findIndex(c => String(c._id) === id)
+    if (idx !== -1) {
+      customers.value[idx] = { ...customers.value[idx], ...cust }
+    } else if (prepend) {
+      customers.value.unshift(cust)
+    } else {
+      customers.value.push(cust)
+    }
+  }
+
+  const upsertKanbanCard = (card: KanbanCard, prepend = false) => {
+    if (!card || !card._id) return
+    const id = String(card._id)
+    const idx = kanbanCards.value.findIndex(c => String(c._id) === id)
+    if (idx !== -1) {
+      kanbanCards.value[idx] = { ...kanbanCards.value[idx], ...card }
+    } else if (prepend) {
+      kanbanCards.value.unshift(card)
+    } else {
+      kanbanCards.value.push(card)
+    }
+  }
+
+  const upsertDeal = (deal: CrmDeal, prepend = true) => {
+    if (!deal || !deal._id) return
+    const id = String(deal._id)
+    const idx = deals.value.findIndex(d => String(d._id) === id)
+    if (idx !== -1) {
+      deals.value[idx] = { ...deals.value[idx], ...deal }
+    } else if (prepend) {
+      deals.value.unshift(deal)
+    } else {
+      deals.value.push(deal)
+    }
+  }
+
   const getHeaders = () => {
     const token = authToken()
     return {
@@ -212,7 +254,12 @@ export const useCrmStore = defineStore('crm', () => {
       const res = await fetch(`${API_BASE}/api/crm/customers?${query.toString()}`, { headers: getHeaders() })
       if (res.ok) {
         const json = await res.json()
-        customers.value = json.data || []
+        const raw: Customer[] = json.data || []
+        const map = new Map<string, Customer>()
+        for (const item of raw) {
+          if (item?._id) map.set(String(item._id), item)
+        }
+        customers.value = Array.from(map.values())
       }
     } catch (err) {
       console.error('[CRM] fetchCustomers error:', err)
@@ -249,7 +296,7 @@ export const useCrmStore = defineStore('crm', () => {
         throw new Error(errJson.error || 'Lỗi tạo khách hàng')
       }
       const created = await res.json()
-      customers.value.unshift(created)
+      upsertCustomer(created, true)
       await fetchStats()
       return created
     } catch (err) {
@@ -271,9 +318,8 @@ export const useCrmStore = defineStore('crm', () => {
         throw new Error(errJson.error || 'Lỗi cập nhật khách hàng')
       }
       const updated = await res.json()
-      const idx = customers.value.findIndex(c => c._id === id)
-      if (idx !== -1) customers.value[idx] = { ...customers.value[idx], ...updated }
-      if (selectedCustomer.value && selectedCustomer.value._id === id) {
+      upsertCustomer(updated, false)
+      if (selectedCustomer.value && String(selectedCustomer.value._id) === String(id)) {
         selectedCustomer.value = { ...selectedCustomer.value, ...updated }
       }
       await fetchStats()
@@ -292,8 +338,8 @@ export const useCrmStore = defineStore('crm', () => {
         headers: getHeaders(),
       })
       if (!res.ok) throw new Error('Lỗi xóa khách hàng')
-      customers.value = customers.value.filter(c => c._id !== id)
-      if (selectedCustomer.value && selectedCustomer.value._id === id) {
+      customers.value = customers.value.filter(c => String(c._id) !== String(id))
+      if (selectedCustomer.value && String(selectedCustomer.value._id) === String(id)) {
         selectedCustomer.value = null
       }
       await fetchStats()
@@ -314,7 +360,12 @@ export const useCrmStore = defineStore('crm', () => {
       if (res.ok) {
         const data = await res.json()
         kanbanColumns.value = data.columns || []
-        kanbanCards.value = data.cards || []
+        const rawCards: KanbanCard[] = data.cards || []
+        const map = new Map<string, KanbanCard>()
+        for (const c of rawCards) {
+          if (c?._id) map.set(String(c._id), c)
+        }
+        kanbanCards.value = Array.from(map.values())
         kanbanTags.value = data.tags || []
       }
     } catch (err) {
@@ -337,7 +388,7 @@ export const useCrmStore = defineStore('crm', () => {
         throw new Error(errJson.error || 'Lỗi tạo thẻ Kanban')
       }
       const created = await res.json()
-      kanbanCards.value.push(created)
+      upsertKanbanCard(created, false)
       await fetchStats()
       return created
     } catch (err) {
@@ -469,6 +520,22 @@ export const useCrmStore = defineStore('crm', () => {
     }
   }
 
+  const deleteDeal = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/deals/${id}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      })
+      if (!res.ok) throw new Error('Lỗi xóa Deal')
+      deals.value = deals.value.filter(d => String(d._id) !== String(id))
+      await fetchStats()
+      return true
+    } catch (err) {
+      console.error('[CRM] deleteDeal error:', err)
+      throw err
+    }
+  }
+
   // 13. Activities
   const fetchActivities = async (customerId?: string) => {
     try {
@@ -513,7 +580,7 @@ export const useCrmStore = defineStore('crm', () => {
         throw new Error(errJson.error || 'Lỗi đổ dữ liệu sang Kanban')
       }
       const card = await res.json()
-      kanbanCards.value.push(card)
+      upsertKanbanCard(card, false)
       await fetchStats()
       return card
     } catch (err) {
@@ -563,55 +630,40 @@ export const useCrmStore = defineStore('crm', () => {
       socket = socketIo(API_BASE, { credentials: true, transports: ['websocket', 'polling'] })
 
       socket.on('crm:customer_created', (newCust: Customer) => {
-        const exists = customers.value.some(c => c._id === newCust._id)
-        if (!exists) {
-          customers.value.unshift(newCust)
-          fetchStats()
-        }
+        upsertCustomer(newCust, true)
+        fetchStats()
       })
 
       socket.on('crm:customer_updated', (updated: Customer) => {
-        const idx = customers.value.findIndex(c => c._id === updated._id)
-        if (idx !== -1) {
-          customers.value[idx] = { ...customers.value[idx], ...updated }
-        }
-        if (selectedCustomer.value && selectedCustomer.value._id === updated._id) {
+        upsertCustomer(updated, false)
+        if (selectedCustomer.value && String(selectedCustomer.value._id) === String(updated._id)) {
           selectedCustomer.value = { ...selectedCustomer.value, ...updated }
         }
       })
 
       socket.on('crm:customer_deleted', ({ id }: { id: string }) => {
-        customers.value = customers.value.filter(c => c._id !== id)
-        if (selectedCustomer.value && selectedCustomer.value._id === id) {
+        customers.value = customers.value.filter(c => String(c._id) !== String(id))
+        if (selectedCustomer.value && String(selectedCustomer.value._id) === String(id)) {
           selectedCustomer.value = null
         }
         fetchStats()
       })
 
       socket.on('crm:kanban_card_created', (card: KanbanCard) => {
-        const exists = kanbanCards.value.some(c => c._id === card._id)
-        if (!exists) {
-          kanbanCards.value.push(card)
-          fetchStats()
-        }
+        upsertKanbanCard(card, false)
+        fetchStats()
       })
 
       socket.on('crm:kanban_card_moved', (card: KanbanCard) => {
-        const idx = kanbanCards.value.findIndex(c => c._id === card._id)
-        if (idx !== -1) {
-          kanbanCards.value[idx] = card
-        }
+        upsertKanbanCard(card, false)
       })
 
       socket.on('crm:kanban_card_updated', (card: KanbanCard) => {
-        const idx = kanbanCards.value.findIndex(c => c._id === card._id)
-        if (idx !== -1) {
-          kanbanCards.value[idx] = card
-        }
+        upsertKanbanCard(card, false)
       })
 
       socket.on('crm:kanban_card_deleted', ({ id }: { id: string }) => {
-        kanbanCards.value = kanbanCards.value.filter(c => c._id !== id)
+        kanbanCards.value = kanbanCards.value.filter(c => String(c._id) !== String(id))
         fetchStats()
       })
     } catch (err) {
@@ -652,6 +704,7 @@ export const useCrmStore = defineStore('crm', () => {
     fetchDeals,
     createDeal,
     updateDeal,
+    deleteDeal,
     fetchActivities,
     createActivity,
     fetchStaff,

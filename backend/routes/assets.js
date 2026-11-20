@@ -46,7 +46,7 @@ module.exports = function (db, io) {
      * Xem Docs/danh-gia-dac-ta-tai-san-so.md mục 2.1.
      */
     async function requireActor(req, roles = null) {
-        const actorId = toId(req.body?.actorId || req.query?.actorId || req.headers?.['x-user-id']);
+        const actorId = toId(req.body?.actorId || req.query?.actorId || req.headers?.['x-user-id'] || req.user?._id || req.user?.id);
         if (!actorId) throw new AssetError('Thiếu actorId — không xác định được người thao tác', 401);
 
         const u = await users.findOne(
@@ -409,7 +409,16 @@ module.exports = function (db, io) {
         for (const f of ['has2FA', 'autoRenew', 'isKeyReusable']) {
             if (f in req.body) $set[f] = !!req.body[f];
         }
-        if ('expiryDate' in req.body) $set.expiryDate = req.body.expiryDate ? new Date(req.body.expiryDate) : null;
+        if ('expiryDate' in req.body) {
+            const exp = req.body.expiryDate ? new Date(req.body.expiryDate) : null;
+            $set.expiryDate = exp;
+            if (exp && exp.getTime() > Date.now()) {
+                const cur = await svc.digitalAssets.findOne({ _id: id }, { projection: { status: 1 } });
+                if (cur && cur.status === 'expired') {
+                    $set.status = 'available';
+                }
+            }
+        }
         if ('cost' in req.body) {
             const { money } = require('../services/assets');
             $set.cost = money(req.body.cost);
@@ -557,47 +566,47 @@ module.exports = function (db, io) {
         // toàn bộ kho key. Tắt hẳn ở bản demo.
         blockInDemo('Xem key bị tắt trong bản dùng thử. Các chức năng khác vẫn dùng bình thường.'),
         handle(async (req, res) => {
-        const actor = await requireActor(req, IT_ROLES);
-        const id = toId(req.params.id);
-        if (!id) throw new AssetError('id không hợp lệ');
+            const actor = await requireActor(req, IT_ROLES);
+            const id = toId(req.params.id);
+            if (!id) throw new AssetError('id không hợp lệ');
 
-        const d = await svc.digitalAssets.findOne({ _id: id });
-        if (!d) throw new AssetError('Không tìm thấy tài sản số', 404);
+            const d = await svc.digitalAssets.findOne({ _id: id });
+            if (!d) throw new AssetError('Không tìm thấy tài sản số', 404);
 
-        const keyId = toId(req.query.keyId);
-        let value = null;
-        let what = null;
+            const keyId = toId(req.query.keyId);
+            let value = null;
+            let what = null;
 
-        if (keyId) {
-            const item = (d.keyPool || []).find((k) => String(k.keyId) === String(keyId));
-            if (!item) throw new AssetError('Không tìm thấy key trong kho', 404);
-            value = decrypt(item.encryptedKey);
-            what = `key ${item.label || String(keyId).slice(-6)}`;
-        } else {
-            if (!d.encryptedSecret) throw new AssetError('Tài sản này không lưu mật khẩu / key dùng chung', 404);
-            value = decrypt(d.encryptedSecret);
-            what = d.fulfillmentMethod === 'mak_volume_key' ? 'MAK key' : 'mật khẩu dùng chung';
-        }
+            if (keyId) {
+                const item = (d.keyPool || []).find((k) => String(k.keyId) === String(keyId));
+                if (!item) throw new AssetError('Không tìm thấy key trong kho', 404);
+                value = decrypt(item.encryptedKey);
+                what = `key ${item.label || String(keyId).slice(-6)}`;
+            } else {
+                if (!d.encryptedSecret) throw new AssetError('Tài sản này không lưu mật khẩu / key dùng chung', 404);
+                value = decrypt(d.encryptedSecret);
+                what = d.fulfillmentMethod === 'mak_volume_key' ? 'MAK key' : 'mật khẩu dùng chung';
+            }
 
-        await svc.audit({
-            assetId: id,
-            assetKind: 'digital',
-            action: 'VIEW_SECRET',
-            actorId: actor.id,
-            actorName: actor.name,
-            details: `${actor.name} đã xem ${what} của "${d.name}"`,
-            snapshot: { keyId: keyId ? String(keyId) : null, ip: req.ip || null },
-        });
+            await svc.audit({
+                assetId: id,
+                assetKind: 'digital',
+                action: 'VIEW_SECRET',
+                actorId: actor.id,
+                actorName: actor.name,
+                details: `${actor.name} đã xem ${what} của "${d.name}"`,
+                snapshot: { keyId: keyId ? String(keyId) : null, ip: req.ip || null },
+            });
 
-        res.json({
-            value,
-            masked: maskKey(value),
-            loginIdentifier: d.loginIdentifier || null,
-            what,
-            // UI tự ẩn sau 30 giây (đặc tả mục 5.2)
-            hideAfterSeconds: 30,
-            warning: 'Lượt xem này đã được ghi vào nhật ký kiểm toán.',
-        });
+            res.json({
+                value,
+                masked: maskKey(value),
+                loginIdentifier: d.loginIdentifier || null,
+                what,
+                // UI tự ẩn sau 30 giây (đặc tả mục 5.2)
+                hideAfterSeconds: 30,
+                warning: 'Lượt xem này đã được ghi vào nhật ký kiểm toán.',
+            });
         }),
     );
 

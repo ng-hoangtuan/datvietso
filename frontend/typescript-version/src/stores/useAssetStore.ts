@@ -427,7 +427,7 @@ export const useAssetStore = defineStore('asset', () => {
         const u = JSON.parse(raw)
 
         return {
-          id: String(u.id),
+          id: String(u.id || u._id || ''),
           name: u.full_name || u.name || '',
           role: u.role || 'EMPLOYEE',
           userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
@@ -823,7 +823,7 @@ export const useAssetStore = defineStore('asset', () => {
     const d = await post(`/assets/license-requests/${requestId}/allocate-key`, { digitalAssetId, keyId })
     if (d) {
       lastSuccess.value = `Đã xuất Key từ Pool và cấp cho IT Member (${d.maskedKey})!`
-      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys(), fetchDigital()])
       return true
     }
     return false
@@ -833,7 +833,7 @@ export const useAssetStore = defineStore('asset', () => {
     const d = await post('/assets/license-requests/direct-dispatch', payload)
     if (d) {
       lastSuccess.value = `Điều phối trực tiếp thành công [${d.code}]! Key đã cấp: ${d.maskedKey}`
-      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys(), fetchDigital()])
       return true
     }
     return false
@@ -853,7 +853,7 @@ export const useAssetStore = defineStore('asset', () => {
     const d = await post(`/assets/license-requests/${requestId}/activate`, {})
     if (d) {
       lastSuccess.value = 'Đã kích hoạt và đối soát bản quyền thành công!'
-      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys(), fetchDigital()])
       return true
     }
     return false
@@ -863,7 +863,7 @@ export const useAssetStore = defineStore('asset', () => {
     const d = await post(`/assets/license-requests/${requestId}/return-key`, { reason })
     if (d) {
       lastSuccess.value = 'Đã thu hồi Key về lại kho Pool (Available)!'
-      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys()])
+      await Promise.all([fetchLicenseRequests(), fetchPoolSummary(), fetchPoolKeys(), fetchDigital()])
       return true
     }
     return false

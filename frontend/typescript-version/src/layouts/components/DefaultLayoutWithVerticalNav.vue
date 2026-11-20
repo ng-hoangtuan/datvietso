@@ -1,12 +1,32 @@
 <script lang="ts" setup>
+import { ref, onMounted, onUnmounted } from 'vue'
 import NavItems from '@/layouts/components/NavItems.vue'
 import logo from '@images/logo.svg?raw'
 import VerticalNavLayout from '@layouts/components/VerticalNavLayout.vue'
 
 // Components
-
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue'
 import UserProfile from '@/layouts/components/UserProfile.vue'
+
+// Đồng hồ thời gian thực (Giờ : Phút)
+const currentClock = ref('')
+
+const updateClock = () => {
+  const now = new Date()
+  const hours = String(now.getHours()).padStart(2, '0')
+  const minutes = String(now.getMinutes()).padStart(2, '0')
+  currentClock.value = `${hours}:${minutes}`
+}
+
+let clockTimer: any = null
+onMounted(() => {
+  updateClock()
+  clockTimer = setInterval(updateClock, 1000)
+})
+
+onUnmounted(() => {
+  if (clockTimer) clearInterval(clockTimer)
+})
 </script>
 
 <template>
@@ -19,25 +39,12 @@ import UserProfile from '@/layouts/components/UserProfile.vue'
           <VIcon icon="ri-menu-line" />
         </IconBtn>
 
-        <!-- 👉 Search -->
-        <div class="d-flex align-center cursor-pointer" style="user-select: none;">
-          <!-- 👉 Search Trigger button -->
-          <IconBtn>
-            <VIcon icon="ri-search-line" />
-          </IconBtn>
-
-          <span class="d-none d-md-flex align-center text-disabled">
-            <span class="me-3">Search</span>
-            <span class="meta-key">&#8984;K</span>
-          </span>
-        </div>
+        <!-- 👉 Đồng hồ hiển thị thời gian thực (Giờ : Phút) -->
+        <span class="header-clock-text font-weight-bold text-high-emphasis ms-1 ms-md-2">
+          {{ currentClock }}
+        </span>
 
         <VSpacer />
-
-        <IconBtn href="https://github.com/themeselection/materio-vuetify-vuejs-admin-template-free" target="_blank"
-          rel="noopener noreferrer">
-          <VIcon icon="ri-github-fill" />
-        </IconBtn>
 
         <IconBtn>
           <VIcon icon="ri-notification-line" />
@@ -84,6 +91,13 @@ import UserProfile from '@/layouts/components/UserProfile.vue'
   line-height: 1.3125rem;
   padding-block: 0.125rem;
   padding-inline: 0.25rem;
+}
+
+.header-clock-text {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  letter-spacing: 0.5px;
+  user-select: none;
 }
 
 .app-logo {

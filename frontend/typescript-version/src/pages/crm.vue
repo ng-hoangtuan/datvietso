@@ -559,20 +559,39 @@ const deleteCardConfirm = async (card: KanbanCard) => {
 }
 
 // ----------------------------------------------------------------------------
-// MODAL THÊM DEAL MỚI
+// MODAL & CHI TIẾT DEAL (CƠ HỘI / HỢP ĐỒNG)
 // ----------------------------------------------------------------------------
+const isDealDetailOpen = ref(false)
+const viewingDeal = ref<CrmDeal | null>(null)
+
+const openDealDetail = (deal: CrmDeal) => {
+  viewingDeal.value = deal
+  isDealDetailOpen.value = true
+}
+
 const isDealModalOpen = ref(false)
-const dealForm = ref({
+const isEditDeal = ref(false)
+const dealForm = ref<{
+  _id?: string
+  customerId: string
+  dealName: string
+  dealValue: number
+  pipelineStage: 'DISCOVERY' | 'PROPOSAL' | 'NEGOTIATION' | 'WON' | 'LOST'
+  probability: number
+  expectedCloseDate: string
+  note: string
+}>({
   customerId: '',
   dealName: '',
   dealValue: 0,
-  pipelineStage: 'DISCOVERY' as any,
+  pipelineStage: 'DISCOVERY',
   probability: 50,
   expectedCloseDate: '',
   note: '',
 })
 
 const openAddDeal = (customerId?: string) => {
+  isEditDeal.value = false
   dealForm.value = {
     customerId: customerId || (crmStore.customers[0]?._id || ''),
     dealName: '',
@@ -585,17 +604,73 @@ const openAddDeal = (customerId?: string) => {
   isDealModalOpen.value = true
 }
 
+const openEditDeal = (deal: CrmDeal) => {
+  isEditDeal.value = true
+  dealForm.value = {
+    _id: deal._id,
+    customerId: deal.customerId || (crmStore.customers[0]?._id || ''),
+    dealName: deal.dealName,
+    dealValue: deal.dealValue || 0,
+    pipelineStage: deal.pipelineStage,
+    probability: deal.probability || 50,
+    expectedCloseDate: deal.expectedCloseDate ? new Date(deal.expectedCloseDate).toISOString().split('T')[0] : '',
+    note: deal.note || '',
+  }
+  isDealModalOpen.value = true
+}
+
 const saveDeal = async () => {
   if (!dealForm.value.dealName.trim()) {
     alert('Vui lòng nhập tên hợp đồng/cơ hội')
     return
   }
   try {
-    await crmStore.createDeal(dealForm.value)
+    if (isEditDeal.value && dealForm.value._id) {
+      const updated = await crmStore.updateDeal(dealForm.value._id, dealForm.value)
+      if (viewingDeal.value && viewingDeal.value._id === dealForm.value._id) {
+        viewingDeal.value = { ...viewingDeal.value, ...updated }
+      }
+    } else {
+      await crmStore.createDeal(dealForm.value)
+    }
     isDealModalOpen.value = false
   } catch (err: any) {
     alert(err.message || 'Lỗi lưu hợp đồng')
   }
+}
+
+const updateDealStage = async (deal: CrmDeal, newStage: 'DISCOVERY' | 'PROPOSAL' | 'NEGOTIATION' | 'WON' | 'LOST') => {
+  if (!deal._id) return
+  try {
+    const updated = await crmStore.updateDeal(deal._id, { pipelineStage: newStage })
+    if (viewingDeal.value && viewingDeal.value._id === deal._id) {
+      viewingDeal.value.pipelineStage = newStage
+    }
+  } catch (err: any) {
+    alert(err.message || 'Lỗi cập nhật giai đoạn')
+  }
+}
+
+const deleteDealConfirm = async (deal: CrmDeal) => {
+  if (!deal._id) return
+  if (confirm(`Bạn có chắc muốn xóa cơ hội/hợp đồng "${deal.dealName}"?`)) {
+    try {
+      await crmStore.deleteDeal(deal._id)
+      if (viewingDeal.value && viewingDeal.value._id === deal._id) {
+        isDealDetailOpen.value = false
+        viewingDeal.value = null
+      }
+    } catch (err: any) {
+      alert(err.message || 'Lỗi xóa cơ hội')
+    }
+  }
+}
+
+const createKanbanFromDeal = (deal: CrmDeal) => {
+  isDealDetailOpen.value = false
+  openAddCard(deal.customerId)
+  cardForm.value.title = `Triển khai: ${deal.dealName}`
+  cardForm.value.description = `Công việc sinh tự động từ hợp đồng ${deal.dealName} (Giá trị: ${formatMoney(deal.dealValue)})\nGhi chú: ${deal.note || 'Không có'}`
 }
 
 // ----------------------------------------------------------------------------
@@ -634,10 +709,28 @@ const saveActivity = async () => {
   }
 }
 
-// Lọc Kanban theo khách hàng
+// Danh sách khách hàng bảo đảm không trùng lặp _id
+const uniqueCustomers = computed(() => {
+  const map = new Map<string, Customer>()
+  for (const c of crmStore.customers) {
+    if (c && c._id) {
+      map.set(String(c._id), c)
+    }
+  }
+  return Array.from(map.values())
+})
+
+// Lọc Kanban theo khách hàng (bảo đảm không trùng lặp thẻ)
 const filteredKanbanCards = computed(() => {
-  if (crmStore.filterCustomerId === 'ALL') return crmStore.kanbanCards
-  return crmStore.kanbanCards.filter(c => c.customerId === crmStore.filterCustomerId)
+  const map = new Map<string, KanbanCard>()
+  for (const c of crmStore.kanbanCards) {
+    if (c && c._id) {
+      map.set(String(c._id), c)
+    }
+  }
+  const uniqueCards = Array.from(map.values())
+  if (crmStore.filterCustomerId === 'ALL') return uniqueCards
+  return uniqueCards.filter(c => String(c.customerId) === String(crmStore.filterCustomerId))
 })
 
 const getCardsForColumn = (columnId: string) => {
@@ -717,9 +810,6 @@ const getColumnColor = (colId: string) => {
               Phân hệ Cốt lõi
             </v-chip>
           </div>
-          <p class="text-caption text-medium-emphasis mb-0 mt-1">
-            Hồ sơ doanh nghiệp, điều phối công việc triển khai bản quyền qua Kanban và theo dõi cơ hội kinh doanh
-          </p>
         </div>
 
         <!-- Action buttons -->
@@ -895,12 +985,12 @@ const getColumnColor = (colId: string) => {
                 Đang tải dữ liệu khách hàng CRM...
               </td>
             </tr>
-            <tr v-else-if="crmStore.customers.length === 0">
+            <tr v-else-if="uniqueCustomers.length === 0">
               <td colspan="7" class="text-center py-6 text-caption text-medium-emphasis">
                 Không tìm thấy khách hàng nào. Hãy bấm "Thêm Khách Hàng" ở trên!
               </td>
             </tr>
-            <tr v-for="cust in crmStore.customers" :key="cust._id">
+            <tr v-for="cust in uniqueCustomers" :key="cust._id">
               <!-- Doanh nghiệp -->
               <td>
                 <div class="d-flex align-center gap-2 py-1">
@@ -981,19 +1071,19 @@ const getColumnColor = (colId: string) => {
               <!-- Thao tác nghiệp vụ: Đổ việc sang Kanban + Xem Chi tiết + Sửa + Xóa -->
               <td class="text-center">
                 <div class="d-flex align-center justify-center gap-1">
-                  <!-- Nút ĐỔ DỮ LIỆU SANG KANBAN -->
-                  <v-tooltip text="Đổ dữ liệu sang Kanban" location="top">
+                  <!-- Nút GIAO VIỆC KANBAN -->
+                  <v-tooltip text="Giao việc nhanh sang Kanban" location="top">
                     <template #activator="{ props }">
                       <v-btn
                         v-bind="props"
                         size="x-small"
-                        color="warning"
-                        variant="flat"
-                        prepend-icon="ri-share-forward-2-line"
+                        color="primary"
+                        variant="tonal"
+                        prepend-icon="ri-task-line"
                         class="font-weight-bold"
                         @click="openPushModal(cust)"
                       >
-                        Đổ sang Kanban
+                        Giao việc Kanban
                       </v-btn>
                     </template>
                   </v-tooltip>
@@ -1439,7 +1529,6 @@ const getColumnColor = (colId: string) => {
       <v-card class="pa-3 mb-4 rounded-lg elevation-1 d-flex align-center justify-space-between">
         <div>
           <h3 class="text-subtitle-1 font-weight-bold mb-0">Danh Sách Cơ Hội & Hợp Đồng Kinh Doanh</h3>
-          <span class="text-caption text-medium-emphasis">Theo dõi dòng tiền và giai đoạn đàm phán hợp đồng</span>
         </div>
         <v-btn color="primary" size="small" prepend-icon="ri-add-line" @click="() => openAddDeal()">
           Thêm Cơ Hội Mới
@@ -1453,29 +1542,70 @@ const getColumnColor = (colId: string) => {
           cols="12"
           md="6"
         >
-          <v-card class="pa-4 rounded-lg elevation-1 mb-3">
+          <v-card
+            class="pa-4 rounded-lg elevation-1 mb-3 deal-card cursor-pointer position-relative"
+            @click="openDealDetail(deal)"
+          >
             <div class="d-flex align-center justify-space-between mb-2">
               <v-chip size="small" :color="getStageColor(deal.pipelineStage)" variant="flat" class="font-weight-bold">
                 {{ getStageText(deal.pipelineStage) }}
               </v-chip>
-              <div class="text-subtitle-1 font-weight-bold text-primary">
-                {{ formatMoney(deal.dealValue) }}
+              <div class="d-flex align-center gap-1">
+                <span class="text-subtitle-1 font-weight-bold text-primary mr-1">
+                  {{ formatMoney(deal.dealValue) }}
+                </span>
+                <v-btn
+                  icon="ri-edit-line"
+                  size="x-small"
+                  variant="text"
+                  color="default"
+                  title="Chỉnh sửa cơ hội"
+                  @click.stop="openEditDeal(deal)"
+                />
+                <v-btn
+                  icon="ri-delete-bin-line"
+                  size="x-small"
+                  variant="text"
+                  color="error"
+                  title="Xóa cơ hội"
+                  @click.stop="deleteDealConfirm(deal)"
+                />
               </div>
             </div>
 
-            <h4 class="text-body-1 font-weight-bold mb-1">{{ deal.dealName }}</h4>
+            <h4 class="text-body-1 font-weight-bold mb-1 d-flex align-center justify-space-between">
+              <span class="text-high-emphasis">{{ deal.dealName }}</span>
+              <v-icon icon="ri-arrow-right-up-line" size="16" class="text-medium-emphasis ml-1" />
+            </h4>
             <div class="text-caption text-medium-emphasis mb-2 d-flex align-center gap-1">
               <v-icon icon="ri-building-line" size="14" />
               <span>Khách hàng: <strong>{{ deal.customerName }}</strong> ({{ deal.customerCode }})</span>
             </div>
 
-            <p v-if="deal.note" class="text-caption text-medium-emphasis mb-3 bg-light pa-2 rounded">
+            <p v-if="deal.note" class="text-caption text-medium-emphasis mb-3 bg-light pa-2 rounded line-clamp-2">
               {{ deal.note }}
             </p>
 
-            <div class="d-flex align-center justify-space-between text-caption border-t pt-2">
-              <span>Xác suất chốt: <strong>{{ deal.probability }}%</strong></span>
+            <div class="mb-2">
+              <div class="d-flex justify-space-between text-caption mb-1">
+                <span>Xác suất chốt</span>
+                <strong :class="deal.probability >= 70 ? 'text-success' : deal.probability >= 40 ? 'text-warning' : 'text-error'">
+                  {{ deal.probability }}%
+                </strong>
+              </div>
+              <v-progress-linear
+                :model-value="deal.probability"
+                :color="deal.probability >= 70 ? 'success' : deal.probability >= 40 ? 'warning' : 'error'"
+                height="6"
+                rounded
+              />
+            </div>
+
+            <div class="d-flex align-center justify-space-between text-caption border-t pt-2 mt-2">
               <span>Dự kiến ký: <strong>{{ formatDate(deal.expectedCloseDate) }}</strong></span>
+              <span class="text-primary font-weight-medium d-flex align-center gap-1">
+                Xem chi tiết <v-icon icon="ri-arrow-right-s-line" size="14" />
+              </span>
             </div>
           </v-card>
         </v-col>
@@ -1489,7 +1619,6 @@ const getColumnColor = (colId: string) => {
       <v-card class="pa-3 mb-4 rounded-lg elevation-1 d-flex align-center justify-space-between">
         <div>
           <h3 class="text-subtitle-1 font-weight-bold mb-0">Dòng Thời Gian Tương Tác Khách Hàng</h3>
-          <span class="text-caption text-medium-emphasis">Ghi nhận cuộc gọi, buổi họp và tiến độ xử lý</span>
         </div>
         <v-btn color="primary" size="small" prepend-icon="ri-add-line" @click="() => openAddActivity()">
           Ghi Nhật Ký
@@ -1517,34 +1646,47 @@ const getColumnColor = (colId: string) => {
     </div>
 
     <!-- ===================================================================== -->
-    <!-- DIALOG: ĐỔ DỮ LIỆU KHÁCH HÀNG SANG KANBAN (PUSH TO KANBAN MODAL)     -->
+    <!-- DIALOG: GIAO VIỆC TRIỂN KHAI CHO KHÁCH HÀNG (PUSH TO KANBAN MODAL)     -->
     <!-- ===================================================================== -->
-    <v-dialog v-model="isPushModalOpen" max-width="650px" persistent>
-      <v-card v-if="pushingCustomer" class="pa-4 rounded-lg">
-        <v-card-title class="d-flex align-center justify-space-between pa-0 mb-3 border-b pb-2">
-          <div class="d-flex align-center gap-2">
-            <v-avatar color="warning" variant="tonal" size="36">
-              <v-icon icon="ri-share-forward-2-line" size="20" />
+    <v-dialog v-model="isPushModalOpen" max-width="740px" scrollable persistent class="push-kanban-dialog">
+      <v-card
+        v-if="pushingCustomer"
+        class="rounded-xl overflow-hidden d-flex flex-column"
+        style="height: 85vh; max-height: 85vh; display: flex; flex-direction: column;"
+      >
+        <!-- Header Popup cố định, không bị cuộn mất -->
+        <v-card-title class="d-flex align-center justify-space-between px-6 py-4 border-b flex-shrink-0 bg-surface">
+          <div class="d-flex align-center gap-3">
+            <v-avatar color="primary" variant="tonal" size="40" class="rounded-lg">
+              <v-icon icon="ri-task-line" size="22" />
             </v-avatar>
             <div>
-              <h3 class="text-subtitle-1 font-weight-bold mb-0">Đổ Dữ Liệu Khách Hàng Sang Bảng Kanban</h3>
-              <span class="text-caption text-medium-emphasis">
-                {{ pushingCustomer.code }} - {{ pushingCustomer.companyName }}
-              </span>
+              <h3 class="text-subtitle-1 font-weight-bold mb-0">Giao Việc Triển Khai Cho Khách Hàng</h3>
+              <div class="text-caption text-medium-emphasis d-flex align-center gap-2 mt-0">
+                <span>Khách hàng: <strong class="text-high-emphasis">{{ pushingCustomer.companyName }}</strong></span>
+                <span>•</span>
+                <span>Mã: <v-chip size="x-small" variant="tonal" color="primary" class="font-weight-bold">{{ pushingCustomer.code }}</v-chip></span>
+              </div>
             </div>
           </div>
           <v-btn icon="ri-close-line" variant="text" size="small" @click="isPushModalOpen = false" />
         </v-card-title>
 
-        <v-card-text class="pa-0">
-          <!-- Gợi ý Mẫu Công Việc Thường Gặp -->
-          <div class="mb-3">
-            <span class="text-caption font-weight-bold mb-1 d-block">Chọn nhanh mẫu công việc cần triển khai:</span>
+        <!-- Thân form cuộn mượt mà bên trong card, không tràn ra ngoài modal -->
+        <v-card-text class="px-6 py-4 custom-modal-scroll flex-grow-1" style="overflow-y: auto; min-height: 0;">
+          <!-- Chọn nhanh Mẫu Công Việc -->
+          <div class="pa-3 mb-4 rounded-lg border bg-var-theme-background">
+            <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center gap-1">
+              <v-icon icon="ri-magic-line" size="16" color="primary" />
+              Chọn nhanh mẫu quy trình triển khai:
+            </div>
             <div class="d-flex flex-wrap gap-2">
               <v-btn
                 v-for="tpl in quickTemplates"
                 :key="tpl.id"
                 size="small"
+                rounded="pill"
+                class="text-none font-weight-medium px-3"
                 :variant="selectedTemplateId === tpl.id ? 'flat' : 'outlined'"
                 :color="selectedTemplateId === tpl.id ? 'primary' : 'secondary'"
                 :prepend-icon="tpl.icon"
@@ -1555,38 +1697,43 @@ const getColumnColor = (colId: string) => {
             </div>
           </div>
 
-          <v-row dense>
+          <!-- Form thông tin công việc -->
+          <v-row class="ga-y-2">
             <v-col cols="12">
               <v-text-field
                 v-model="pushForm.title"
-                density="compact"
+                density="comfortable"
                 variant="outlined"
                 label="Tiêu đề thẻ công việc *"
+                placeholder="Nhập tiêu đề công việc triển khai..."
+                hide-details="auto"
               />
             </v-col>
 
             <v-col cols="12" md="6">
               <v-select
                 v-model="pushForm.columnId"
-                density="compact"
+                density="comfortable"
                 variant="outlined"
-                label="Cột đưa vào"
+                label="Cột tiến độ đưa vào"
                 :items="crmStore.kanbanColumns.map(col => ({ title: col.title, value: col._id }))"
+                hide-details="auto"
               />
             </v-col>
 
             <v-col cols="12" md="6">
               <v-select
                 v-model="pushForm.priority"
-                density="compact"
+                density="comfortable"
                 variant="outlined"
                 label="Mức độ ưu tiên"
                 :items="[
-                  { title: 'Khẩn cấp', value: 'URGENT' },
-                  { title: 'Ưu tiên cao', value: 'HIGH' },
-                  { title: 'Trung bình', value: 'MEDIUM' },
-                  { title: 'Thấp', value: 'LOW' },
+                  { title: 'Khẩn cấp (URGENT)', value: 'URGENT' },
+                  { title: 'Ưu tiên cao (HIGH)', value: 'HIGH' },
+                  { title: 'Trung bình (MEDIUM)', value: 'MEDIUM' },
+                  { title: 'Thấp (LOW)', value: 'LOW' },
                 ]"
+                hide-details="auto"
               />
             </v-col>
 
@@ -1594,9 +1741,10 @@ const getColumnColor = (colId: string) => {
               <v-text-field
                 v-model="pushForm.dueDate"
                 type="date"
-                density="compact"
+                density="comfortable"
                 variant="outlined"
                 label="Hạn hoàn thành"
+                hide-details="auto"
               />
             </v-col>
 
@@ -1605,43 +1753,95 @@ const getColumnColor = (colId: string) => {
                 v-model="pushForm.assignees"
                 multiple
                 chips
-                density="compact"
+                closable-chips
+                density="comfortable"
                 variant="outlined"
                 label="Nhân sự phụ trách"
                 :items="crmStore.staffList.map(s => ({ title: s.name, value: s.id }))"
+                hide-details="auto"
               />
             </v-col>
 
             <v-col cols="12">
               <v-textarea
                 v-model="pushForm.description"
-                rows="2"
-                density="compact"
+                rows="3"
+                density="comfortable"
                 variant="outlined"
-                label="Mô tả công việc (tự động lấy thông tin khách hàng)"
+                label="Nội dung & Yêu cầu công việc"
+                placeholder="Mô tả chi tiết các yêu cầu từ khách hàng..."
+                hide-details="auto"
               />
             </v-col>
 
+            <!-- Checklist các bước thực hiện -->
             <v-col cols="12">
-              <span class="text-caption font-weight-bold d-block mb-1">Checklist các bước thực hiện:</span>
-              <div v-for="(chk, idx) in pushForm.checklists" :key="idx" class="d-flex align-center gap-2 mb-1">
-                <v-checkbox v-model="chk.isCompleted" density="compact" hide-details />
-                <v-text-field v-model="chk.title" density="compact" variant="outlined" hide-details />
+              <div class="pa-4 rounded-lg border bg-var-theme-background mt-1">
+                <div class="d-flex align-center justify-space-between mb-3">
+                  <span class="text-subtitle-2 font-weight-bold d-flex align-center gap-1">
+                    <v-icon icon="ri-checkbox-circle-line" size="18" color="primary" />
+                    Các bước cần thực hiện (Checklist):
+                  </span>
+                  <v-btn
+                    size="x-small"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="ri-add-line"
+                    @click="pushForm.checklists.push({ title: '', isCompleted: false })"
+                  >
+                    Thêm bước
+                  </v-btn>
+                </div>
+
+                <div v-if="pushForm.checklists.length === 0" class="text-caption text-medium-emphasis py-2 text-center">
+                  Chưa có bước thực hiện nào. Bấm "+ Thêm bước" để thêm checklist cho nhân sự phụ trách.
+                </div>
+
+                <div
+                  v-for="(chk, idx) in pushForm.checklists"
+                  :key="idx"
+                  class="d-flex align-center gap-2 mb-2"
+                >
+                  <v-checkbox
+                    v-model="chk.isCompleted"
+                    density="compact"
+                    hide-details
+                    class="mt-0"
+                  />
+                  <v-text-field
+                    v-model="chk.title"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    placeholder="Nội dung bước thực hiện..."
+                  />
+                  <v-btn
+                    icon="ri-delete-bin-line"
+                    variant="text"
+                    size="x-small"
+                    color="error"
+                    @click="pushForm.checklists.splice(idx, 1)"
+                  />
+                </div>
               </div>
             </v-col>
           </v-row>
         </v-card-text>
 
-        <v-card-actions class="pa-0 mt-3 d-flex justify-end gap-2 border-t pt-3">
-          <v-btn variant="tonal" size="small" @click="isPushModalOpen = false">Hủy</v-btn>
+        <!-- Nút hành động Footer cố định ở đáy -->
+        <v-card-actions class="px-6 py-3 border-t d-flex justify-end gap-3 flex-shrink-0 bg-surface">
+          <v-btn variant="outlined" color="secondary" size="default" class="px-4" @click="isPushModalOpen = false">
+            Hủy
+          </v-btn>
           <v-btn
             color="primary"
-            size="small"
-            prepend-icon="ri-share-forward-2-line"
+            size="default"
+            prepend-icon="ri-check-line"
+            class="px-5 font-weight-bold"
             :loading="isPushing"
             @click="submitPushToKanban"
           >
-            Xác Nhận Đổ Sang Kanban
+            Tạo Công Việc Kanban
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -1838,12 +2038,12 @@ const getColumnColor = (colId: string) => {
           <div class="d-flex align-center gap-1">
             <v-btn
               size="small"
-              color="warning"
+              color="primary"
               variant="tonal"
-              prepend-icon="ri-share-forward-2-line"
+              prepend-icon="ri-task-line"
               @click="openPushModal(viewingCustomer)"
             >
-              Đổ Sang Kanban
+              Giao Việc Kanban
             </v-btn>
             <v-btn icon="ri-close-line" variant="text" size="small" @click="isDetailModalOpen = false" />
           </div>
@@ -2217,11 +2417,162 @@ const getColumnColor = (colId: string) => {
     </v-dialog>
 
     <!-- ===================================================================== -->
-    <!-- DIALOG: THÊM DEAL MỚI                                                 -->
+    <!-- DIALOG: CHI TIẾT CƠ HỘI & HỢP ĐỒNG (DEAL DETAIL)                      -->
+    <!-- ===================================================================== -->
+    <v-dialog v-model="isDealDetailOpen" max-width="650px">
+      <v-card v-if="viewingDeal" class="pa-5 rounded-lg">
+        <div class="d-flex align-center justify-space-between mb-3">
+          <div class="d-flex align-center gap-2">
+            <v-chip size="small" :color="getStageColor(viewingDeal.pipelineStage)" variant="flat" class="font-weight-bold">
+              {{ getStageText(viewingDeal.pipelineStage) }}
+            </v-chip>
+            <span class="text-caption text-medium-emphasis">ID: {{ viewingDeal._id }}</span>
+          </div>
+          <v-btn icon="ri-close-line" size="small" variant="text" @click="isDealDetailOpen = false" />
+        </div>
+
+        <h3 class="text-h6 font-weight-bold mb-2">{{ viewingDeal.dealName }}</h3>
+
+        <div class="d-flex align-center gap-2 mb-4">
+          <v-chip size="default" color="primary" variant="tonal" class="font-weight-bold text-subtitle-1">
+            <v-icon icon="ri-money-dollar-circle-line" class="mr-1" />
+            {{ formatMoney(viewingDeal.dealValue) }}
+          </v-chip>
+          <v-chip size="small" variant="outlined" color="info">
+            Xác suất: {{ viewingDeal.probability }}%
+          </v-chip>
+        </div>
+
+        <!-- Khách hàng liên kết -->
+        <v-card variant="outlined" class="pa-3 mb-4 rounded-lg bg-surface">
+          <div class="text-caption font-weight-bold text-medium-emphasis mb-2">KHÁCH HÀNG LIÊN KẾT</div>
+          <div class="d-flex align-center justify-space-between">
+            <div class="d-flex align-center gap-2">
+              <v-avatar color="primary" size="36" variant="tonal">
+                <v-icon icon="ri-building-line" size="20" />
+              </v-avatar>
+              <div>
+                <div class="font-weight-bold text-body-2">{{ viewingDeal.customerName }}</div>
+                <div class="text-caption text-medium-emphasis">Mã KH: {{ viewingDeal.customerCode }}</div>
+              </div>
+            </div>
+            <v-btn
+              size="small"
+              variant="text"
+              color="primary"
+              prepend-icon="ri-arrow-right-line"
+              @click="() => {
+                isDealDetailOpen = false;
+                const cust = crmStore.customers.find(c => c._id === viewingDeal?.customerId);
+                if (cust) openCustomerDetail(cust);
+                else switchTab('customers');
+              }"
+            >
+              Hồ Sơ KH
+            </v-btn>
+          </div>
+        </v-card>
+
+        <!-- Pipeline Stage Tracker -->
+        <div class="mb-4">
+          <div class="text-caption font-weight-bold text-medium-emphasis mb-2">TIẾN TRÌNH PIPELINE (Bấm để chuyển nhanh)</div>
+          <div class="d-flex flex-wrap gap-2">
+            <v-btn
+              v-for="st in [
+                { id: 'DISCOVERY', label: 'Khảo sát' },
+                { id: 'PROPOSAL', label: 'Báo giá' },
+                { id: 'NEGOTIATION', label: 'Đàm phán' },
+                { id: 'WON', label: 'Thành công (Won)' },
+                { id: 'LOST', label: 'Thất bại (Lost)' },
+              ]"
+              :key="st.id"
+              size="small"
+              :variant="viewingDeal.pipelineStage === st.id ? 'flat' : 'outlined'"
+              :color="getStageColor(st.id)"
+              class="text-caption font-weight-bold"
+              @click="updateDealStage(viewingDeal, st.id as any)"
+            >
+              <v-icon v-if="viewingDeal.pipelineStage === st.id" icon="ri-check-line" size="14" class="mr-1" />
+              {{ st.label }}
+            </v-btn>
+          </div>
+        </div>
+
+        <!-- Thông tin chi tiết: Xác suất, Ngày dự kiến, Ghi chú -->
+        <v-row dense class="mb-3">
+          <v-col cols="6">
+            <div class="text-caption text-medium-emphasis">Xác suất thành công</div>
+            <div class="font-weight-bold text-body-2 mb-1">{{ viewingDeal.probability }}%</div>
+            <v-progress-linear
+              :model-value="viewingDeal.probability"
+              :color="viewingDeal.probability >= 70 ? 'success' : viewingDeal.probability >= 40 ? 'warning' : 'error'"
+              height="6"
+              rounded
+            />
+          </v-col>
+          <v-col cols="6">
+            <div class="text-caption text-medium-emphasis">Dự kiến ký kết</div>
+            <div class="font-weight-bold text-body-2">{{ formatDate(viewingDeal.expectedCloseDate) }}</div>
+          </v-col>
+        </v-row>
+
+        <div v-if="viewingDeal.note" class="mb-4">
+          <div class="text-caption text-medium-emphasis mb-1">Ghi chú & Điều khoản hợp đồng:</div>
+          <div class="pa-3 bg-light rounded text-body-2">
+            {{ viewingDeal.note }}
+          </div>
+        </div>
+
+        <v-divider class="my-3" />
+
+        <!-- Actions -->
+        <div class="d-flex flex-wrap align-center justify-space-between gap-2">
+          <div class="d-flex align-center gap-2">
+            <v-btn
+              color="primary"
+              size="small"
+              variant="tonal"
+              prepend-icon="ri-kanban-view"
+              @click="createKanbanFromDeal(viewingDeal)"
+            >
+              Tạo Thẻ Việc Kanban
+            </v-btn>
+            <v-btn
+              color="default"
+              size="small"
+              variant="outlined"
+              prepend-icon="ri-edit-line"
+              @click="() => {
+                const dealToEdit = viewingDeal;
+                isDealDetailOpen = false;
+                if (dealToEdit) openEditDeal(dealToEdit);
+              }"
+            >
+              Sửa
+            </v-btn>
+            <v-btn
+              color="error"
+              size="small"
+              variant="text"
+              icon="ri-delete-bin-line"
+              title="Xóa cơ hội này"
+              @click="deleteDealConfirm(viewingDeal)"
+            />
+          </div>
+
+          <v-btn variant="tonal" size="small" @click="isDealDetailOpen = false">Đóng</v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
+
+    <!-- ===================================================================== -->
+    <!-- DIALOG: THÊM / SỬA DEAL                                               -->
     <!-- ===================================================================== -->
     <v-dialog v-model="isDealModalOpen" max-width="500px">
       <v-card class="pa-4 rounded-lg">
-        <v-card-title class="pa-0 mb-3 font-weight-bold text-subtitle-1">Thêm Cơ Hội / Hợp Đồng Mới</v-card-title>
+        <v-card-title class="pa-0 mb-3 font-weight-bold text-subtitle-1">
+          {{ isEditDeal ? 'Cập Nhật Cơ Hội / Hợp Đồng' : 'Thêm Cơ Hội / Hợp Đồng Mới' }}
+        </v-card-title>
         <v-text-field v-model="dealForm.dealName" label="Tên Hợp Đồng *" density="compact" variant="outlined" class="mb-2" />
         <v-select
           v-model="dealForm.customerId"
@@ -2243,14 +2594,27 @@ const getColumnColor = (colId: string) => {
             { title: 'Báo giá / Đề xuất', value: 'PROPOSAL' },
             { title: 'Đàm phán hợp đồng', value: 'NEGOTIATION' },
             { title: 'Đã ký kết (Won)', value: 'WON' },
+            { title: 'Thất bại (Lost)', value: 'LOST' },
           ]"
+        />
+        <v-slider
+          v-model="dealForm.probability"
+          label="Xác suất (%)"
+          min="0"
+          max="100"
+          step="5"
+          thumb-label="always"
+          density="compact"
+          class="mb-2"
         />
         <v-text-field v-model="dealForm.expectedCloseDate" type="date" label="Ngày Dự Kiến Ký" density="compact" variant="outlined" class="mb-2" />
         <v-textarea v-model="dealForm.note" label="Ghi chú điều khoản" rows="2" density="compact" variant="outlined" />
 
         <v-card-actions class="pa-0 mt-3 d-flex justify-end gap-2">
           <v-btn variant="tonal" size="small" @click="isDealModalOpen = false">Hủy</v-btn>
-          <v-btn color="primary" size="small" @click="saveDeal">Lưu Hợp Đồng</v-btn>
+          <v-btn color="primary" size="small" @click="saveDeal">
+            {{ isEditDeal ? 'Cập Nhật' : 'Lưu Hợp Đồng' }}
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -2431,5 +2795,52 @@ const getColumnColor = (colId: string) => {
 .sticky-tab-nav {
   position: sticky;
   top: 75px;
+}
+
+.deal-card {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.deal-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1) !important;
+}
+
+.custom-modal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.2) transparent;
+}
+.custom-modal-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.custom-modal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-modal-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(var(--v-theme-on-surface), 0.2);
+  border-radius: 4px;
+}
+.custom-modal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(var(--v-theme-on-surface), 0.35);
+}
+
+:deep(.push-kanban-dialog > .v-overlay__content) {
+  overflow: hidden !important;
+  max-height: 85vh !important;
+  border-radius: 16px !important;
+}
+
+:deep(.push-kanban-dialog .v-card) {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  height: 85vh !important;
+  max-height: 85vh !important;
+  border-radius: 16px !important;
+}
+
+:deep(.push-kanban-dialog .v-card-text) {
+  overflow-y: auto !important;
+  min-height: 0 !important;
 }
 </style>

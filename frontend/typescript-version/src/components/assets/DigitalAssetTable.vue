@@ -103,6 +103,86 @@ const clearRotationFlag = async (d: DigitalAsset) => {
     error.value = e?.message || 'Không cập nhật được'
   }
 }
+
+/**
+ * Khảo sát các sản phẩm có thể gia hạn (Renewable):
+ * - Không phải là Container rỗng (!isContainerOnly)
+ * - Là thuê bao cloud (cloud_subscription) hoặc tài khoản dùng chung (shared_account)
+ * - Hoặc có mốc ngày hết hạn (expiryDate)
+ * - Hoặc có chu kỳ tính phí định kỳ (billingCycle !== 'one_time')
+ */
+const isRenewable = (d: DigitalAsset) => {
+  if (d.isContainerOnly) return false
+  if (d.packagingType === 'cloud_subscription' || d.packagingType === 'shared_account') return true
+  if (d.expiryDate) return true
+  if (d.billingCycle && d.billingCycle !== 'one_time') return true
+  return false
+}
+
+// Modal Gia hạn bản quyền
+const renewDialog = ref<DigitalAsset | null>(null)
+const renewForm = ref({
+  expiryDate: '',
+  autoRenew: false,
+  cost: 0,
+  note: '',
+})
+const isRenewing = ref(false)
+
+const openRenewDialog = (asset: DigitalAsset) => {
+  renewDialog.value = asset
+  const currentExpiry = asset.expiryDate ? new Date(asset.expiryDate) : new Date()
+  const baseDate = currentExpiry.getTime() > Date.now() ? currentExpiry : new Date()
+
+  // Mặc định tăng thêm 1 năm từ baseDate
+  const defaultNext = new Date(baseDate)
+  defaultNext.setFullYear(defaultNext.getFullYear() + 1)
+
+  renewForm.value = {
+    expiryDate: defaultNext.toISOString().split('T')[0],
+    autoRenew: !!asset.autoRenew,
+    cost: asset.cost || 0,
+    note: '',
+  }
+}
+
+// Nút chọn nhanh thời hạn gia hạn
+const addRenewPeriod = (months: number) => {
+  if (!renewDialog.value) return
+  const curExp = renewDialog.value.expiryDate ? new Date(renewDialog.value.expiryDate) : new Date()
+  const base = curExp.getTime() > Date.now() ? curExp : new Date()
+  const next = new Date(base)
+  next.setMonth(next.getMonth() + months)
+  renewForm.value.expiryDate = next.toISOString().split('T')[0]
+}
+
+const submitRenew = async () => {
+  if (!renewDialog.value) return
+  if (!renewForm.value.expiryDate) {
+    error.value = 'Vui lòng chọn ngày hết hạn mới'
+    return
+  }
+
+  isRenewing.value = true
+  error.value = ''
+  try {
+    await store.updateDigital(renewDialog.value.id, {
+      expiryDate: renewForm.value.expiryDate,
+      autoRenew: renewForm.value.autoRenew,
+      cost: renewForm.value.cost,
+      note: renewForm.value.note ? `${renewDialog.value.note || ''} | Gia hạn: ${renewForm.value.note}`.trim() : undefined,
+    })
+    renewDialog.value = null
+    await store.fetchDigital()
+    await store.refreshAll()
+  }
+  catch (e: any) {
+    error.value = e?.message || 'Không thể gia hạn bản quyền'
+  }
+  finally {
+    isRenewing.value = false
+  }
+}
 </script>
 
 <template>
@@ -225,7 +305,24 @@ const clearRotationFlag = async (d: DigitalAsset) => {
               {{ DIGITAL_STATUS_LABEL[node.status] }}
             </v-chip>
 
-            <div class="d-flex gap-1">
+            <div class="d-flex gap-1 align-center">
+              <!-- Nút Gia Hạn cho sản phẩm gia hạn được -->
+              <v-tooltip v-if="isRenewable(node) && store.canManage" text="Gia hạn bản quyền / thuê bao" location="top">
+                <template #activator="{ props: tp }">
+                  <v-btn
+                    v-bind="tp"
+                    size="x-small"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="ri-time-line"
+                    class="font-weight-bold"
+                    @click="openRenewDialog(node)"
+                  >
+                    Gia hạn
+                  </v-btn>
+                </template>
+              </v-tooltip>
+
               <v-tooltip v-if="node.hasSecret && store.canManage" text="Xem mật khẩu / key dùng chung" location="top">
                 <template #activator="{ props: tp }">
                   <v-btn v-bind="tp" icon="ri-eye-line" size="x-small" variant="text" color="warning" @click="openSecret(node)" />
@@ -312,11 +409,121 @@ const clearRotationFlag = async (d: DigitalAsset) => {
               <v-chip size="small" :color="DIGITAL_STATUS_COLOR[child.status]" variant="tonal">
                 {{ DIGITAL_STATUS_LABEL[child.status] }}
               </v-chip>
+
+              <!-- Nút Gia Hạn cho gói con -->
+              <v-tooltip v-if="isRenewable(child) && store.canManage" text="Gia hạn bản quyền / thuê bao" location="top">
+                <template #activator="{ props: tp }">
+                  <v-btn
+                    v-bind="tp"
+                    size="x-small"
+                    variant="tonal"
+                    color="primary"
+                    prepend-icon="ri-time-line"
+                    class="font-weight-bold"
+                    @click="openRenewDialog(child)"
+                  >
+                    Gia hạn
+                  </v-btn>
+                </template>
+              </v-tooltip>
             </div>
           </template>
         </v-card>
       </template>
     </template>
+
+    <!-- Modal Gia Hạn Bản Quyền / Thuê Bao -->
+    <v-dialog :model-value="!!renewDialog" max-width="540" persistent @update:model-value="renewDialog = null">
+      <v-card v-if="renewDialog" class="rounded-lg">
+        <v-card-title class="px-5 pt-4 pb-2 text-h6 font-weight-bold d-flex align-center justify-space-between">
+          <div class="d-flex align-center gap-2">
+            <v-avatar color="primary" variant="tonal" size="32">
+              <v-icon icon="ri-time-line" size="18" />
+            </v-avatar>
+            <span>Gia Hạn Bản Quyền / Thuê Bao</span>
+          </div>
+          <v-btn icon="ri-close-line" variant="text" size="small" @click="renewDialog = null" />
+        </v-card-title>
+        <v-divider />
+
+        <v-card-text class="pa-5">
+          <!-- Thông tin gói đang gia hạn -->
+          <div class="pa-3 mb-4 rounded border bg-var-theme-background">
+            <div class="d-flex align-center justify-space-between mb-1">
+              <span class="text-subtitle-2 font-weight-bold">{{ renewDialog.name }}</span>
+              <v-chip size="x-small" :color="PACKAGING_COLOR[renewDialog.packagingType]" variant="tonal">
+                {{ PACKAGING_LABEL[renewDialog.packagingType] }}
+              </v-chip>
+            </div>
+            <div class="d-flex align-center justify-space-between text-caption text-medium-emphasis">
+              <span>Nhà cung cấp: <strong>{{ renewDialog.provider }}</strong></span>
+              <span>Hạn hiện tại: <strong :class="renewDialog.daysToExpiry !== null && renewDialog.daysToExpiry <= 7 ? 'text-error' : ''">{{ dmy(renewDialog.expiryDate) }}</strong></span>
+            </div>
+          </div>
+
+          <!-- Nút chọn nhanh thời hạn gia hạn -->
+          <div class="mb-3">
+            <label class="text-caption font-weight-bold d-block mb-1">Cộng thêm thời hạn nhanh:</label>
+            <div class="d-flex flex-wrap gap-2">
+              <v-btn size="small" variant="outlined" density="comfortable" @click="addRenewPeriod(1)">+1 Tháng</v-btn>
+              <v-btn size="small" variant="outlined" density="comfortable" @click="addRenewPeriod(3)">+3 Tháng</v-btn>
+              <v-btn size="small" variant="outlined" density="comfortable" @click="addRenewPeriod(6)">+6 Tháng</v-btn>
+              <v-btn size="small" color="primary" variant="tonal" density="comfortable" @click="addRenewPeriod(12)">+1 Năm (12T)</v-btn>
+            </div>
+          </div>
+
+          <!-- Ngày hết hạn mới -->
+          <v-text-field
+            v-model="renewForm.expiryDate"
+            type="date"
+            label="Ngày hết hạn mới *"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+            hide-details="auto"
+          />
+
+          <!-- Bật / Tắt Auto-Renew -->
+          <v-switch
+            v-model="renewForm.autoRenew"
+            color="primary"
+            density="compact"
+            label="Tự động gia hạn khi hết kỳ (Auto-Renew)"
+            hide-details
+            class="mb-3"
+          />
+
+          <!-- Chi phí gia hạn -->
+          <v-text-field
+            v-model.number="renewForm.cost"
+            type="number"
+            label="Chi phí gia hạn (VNĐ)"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+            hide-details="auto"
+          />
+
+          <!-- Ghi chú gia hạn -->
+          <v-textarea
+            v-model="renewForm.note"
+            label="Ghi chú gia hạn (vd: Hợp đồng mới, PO số #...)"
+            variant="outlined"
+            rows="2"
+            density="compact"
+            hide-details="auto"
+          />
+        </v-card-text>
+
+        <v-divider />
+        <v-card-actions class="px-5 py-3 justify-end gap-2">
+          <v-btn variant="outlined" color="secondary" @click="renewDialog = null">Hủy</v-btn>
+          <v-btn color="primary" variant="flat" :loading="isRenewing" @click="submitRenew">
+            Xác nhận gia hạn
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <!-- Nhập thêm key -->
     <v-dialog :model-value="!!keysDialog" max-width="520" @update:model-value="keysDialog = null">

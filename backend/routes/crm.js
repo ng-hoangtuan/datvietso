@@ -851,31 +851,41 @@ module.exports = function crmRoutes(db, io) {
         isCompleted: false,
         completedAt: null,
         assignees: Array.isArray(req.body.assignees) && req.body.assignees.length > 0
-          ? req.body.assignees
-          : [{ userId: req.user.id, name: req.user.name, avatar: req.user.avatar || '' }],
+          ? req.body.assignees.map(a => ({
+            userId: a.userId && ObjectId.isValid(a.userId) ? new ObjectId(a.userId) : new ObjectId(req.user.id),
+            name: a.name || req.user.name,
+            avatar: a.avatar || '',
+          }))
+          : [{ userId: new ObjectId(req.user.id), name: req.user.name, avatar: req.user.avatar || '' }],
         checklists: Array.isArray(req.body.checklists) && req.body.checklists.length > 0
-          ? req.body.checklists
+          ? req.body.checklists.map((c, i) => ({
+            _id: c._id && ObjectId.isValid(c._id) ? new ObjectId(c._id) : new ObjectId(),
+            title: String(c.title || '').trim(),
+            isCompleted: Boolean(c.isCompleted),
+            position: typeof c.position === 'number' ? c.position : i + 1,
+          }))
           : [
-            { _id: new ObjectId(), title: 'Liên hệ xác nhận nhu cầu với đầu mối khách hàng', isCompleted: false },
-            { _id: new ObjectId(), title: 'Kiểm tra license / tài sản cần bàn giao', isCompleted: false },
-            { _id: new ObjectId(), title: 'Ký biên bản nghiệm thu và hoàn tất', isCompleted: false },
+            { _id: new ObjectId(), title: 'Liên hệ xác nhận nhu cầu với đầu mối khách hàng', isCompleted: false, position: 1 },
+            { _id: new ObjectId(), title: 'Kiểm tra license / tài sản cần bàn giao', isCompleted: false, position: 2 },
+            { _id: new ObjectId(), title: 'Ký biên bản nghiệm thu và hoàn tất', isCompleted: false, position: 3 },
           ],
+        createdBy: new ObjectId(req.user.id),
         createdAt: now,
         updatedAt: now,
       };
 
       const result = await cardColl.insertOne(newCard);
-      const inserted = { ...newCard, _id: result.insertedId };
+      const inserted = { ...newCard, _id: result.insertedId.toString() };
 
       // Ghi activity
       await actColl.insertOne({
         customerId: customer._id,
         activityType: 'TASK',
-        title: `Đã đổ dữ liệu tạo thẻ Kanban: ${inserted.title}`,
+        title: `Đã giao việc tạo thẻ Kanban: ${inserted.title}`,
         description: `Thẻ việc được tạo bởi ${req.user.name} trên bảng Kanban CRM`,
         scheduledAt: inserted.dueDate,
         completedAt: null,
-        performedBy: req.user.id,
+        performedBy: req.user.id && ObjectId.isValid(req.user.id) ? new ObjectId(req.user.id) : new ObjectId(),
         status: 'PENDING',
         createdAt: now,
         updatedAt: now,
@@ -954,16 +964,16 @@ module.exports = function crmRoutes(db, io) {
       };
 
       const result = await custColl.insertOne(newCustomer);
-      const inserted = { ...newCustomer, _id: result.insertedId };
+      const inserted = { ...newCustomer, _id: result.insertedId.toString() };
 
       await actColl.insertOne({
-        customerId: inserted._id,
+        customerId: result.insertedId,
         activityType: 'NOTE',
         title: 'Khởi tạo hồ sơ khách hàng',
         description: `Nhân sự ${req.user.name} đã thêm khách hàng ${inserted.companyName} (${inserted.code})`,
         scheduledAt: null,
         completedAt: now,
-        performedBy: req.user.id,
+        performedBy: req.user.id && ObjectId.isValid(req.user.id) ? new ObjectId(req.user.id) : new ObjectId(),
         status: 'COMPLETED',
         createdAt: now,
         updatedAt: now,
@@ -1112,26 +1122,28 @@ module.exports = function crmRoutes(db, io) {
         position: countInCol + 1,
         isCompleted: false,
         completedAt: null,
-        assignees: Array.isArray(assignees)
+        assignees: Array.isArray(assignees) && assignees.length > 0
           ? assignees.map((a) => ({
-            userId: a.userId && ObjectId.isValid(a.userId) ? new ObjectId(a.userId) : null,
-            name: a.name || '',
+            userId: a.userId && ObjectId.isValid(a.userId) ? new ObjectId(a.userId) : new ObjectId(req.user.id),
+            name: a.name || req.user.name,
             avatar: a.avatar || '',
           }))
-          : [{ userId: req.user.id, name: req.user.name, avatar: req.user.avatar || '' }],
+          : [{ userId: new ObjectId(req.user.id), name: req.user.name, avatar: req.user.avatar || '' }],
         checklists: Array.isArray(checklists)
-          ? checklists.map((item) => ({
-            _id: new ObjectId(),
+          ? checklists.map((item, i) => ({
+            _id: item._id && ObjectId.isValid(item._id) ? new ObjectId(item._id) : new ObjectId(),
             title: item.title || '',
             isCompleted: !!item.isCompleted,
+            position: typeof item.position === 'number' ? item.position : i + 1,
           }))
           : [],
+        createdBy: new ObjectId(req.user.id),
         createdAt: now,
         updatedAt: now,
       };
 
       const result = await cardColl.insertOne(newCard);
-      const inserted = { ...newCard, _id: result.insertedId };
+      const inserted = { ...newCard, _id: result.insertedId.toString() };
 
       if (customer) {
         await actColl.insertOne({
@@ -1141,7 +1153,7 @@ module.exports = function crmRoutes(db, io) {
           description: `Giao cho nhân sự thực hiện (Ưu tiên: ${inserted.priority})`,
           scheduledAt: inserted.dueDate,
           completedAt: null,
-          performedBy: req.user.id,
+          performedBy: req.user.id && ObjectId.isValid(req.user.id) ? new ObjectId(req.user.id) : new ObjectId(),
           status: 'PENDING',
           createdAt: now,
           updatedAt: now,
@@ -1161,9 +1173,10 @@ module.exports = function crmRoutes(db, io) {
   router.put('/kanban/cards/:id/move', auth, async (req, res) => {
     try {
       const { id } = req.params;
-      const { columnId, position } = req.body;
+      const columnId = req.body.columnId || req.body.targetColumnId;
+      const position = req.body.position !== undefined ? req.body.position : req.body.targetPosition;
 
-      if (!ObjectId.isValid(id) || !ObjectId.isValid(columnId)) {
+      if (!ObjectId.isValid(id) || !columnId || !ObjectId.isValid(columnId)) {
         return res.status(400).json({ error: 'ID thẻ hoặc ID cột không hợp lệ' });
       }
 
@@ -1316,15 +1329,22 @@ module.exports = function crmRoutes(db, io) {
       if (!dealName || !dealName.trim()) return res.status(400).json({ error: 'Tên hợp đồng/cơ hội không được để trống' });
 
       const now = new Date();
+      let decimalVal = null;
+      try {
+        decimalVal = Decimal128.fromString(String(dealValue || 0));
+      } catch (e) {
+        decimalVal = Decimal128.fromString('0');
+      }
+
       const newDeal = {
         customerId: new ObjectId(customerId),
         dealName: dealName.trim(),
-        dealValue: Number(dealValue) || 0,
+        dealValue: decimalVal,
         currency: 'VND',
         pipelineStage,
         probability: Number(probability) || 50,
         expectedCloseDate: expectedCloseDate ? new Date(expectedCloseDate) : null,
-        assignedTo: req.user.id,
+        assignedTo: new ObjectId(req.user.id),
         note: note ? note.trim() : '',
         createdAt: now,
         updatedAt: now,
@@ -1346,7 +1366,19 @@ module.exports = function crmRoutes(db, io) {
       delete updates._id;
       delete updates.createdAt;
       updates.updatedAt = new Date();
-      if (updates.dealValue) updates.dealValue = Number(updates.dealValue) || 0;
+      if (updates.dealValue !== undefined) {
+        try {
+          updates.dealValue = Decimal128.fromString(String(updates.dealValue || 0));
+        } catch (e) {
+          updates.dealValue = Decimal128.fromString('0');
+        }
+      }
+      if (updates.assignedTo && ObjectId.isValid(updates.assignedTo)) {
+        updates.assignedTo = new ObjectId(updates.assignedTo);
+      }
+      if (updates.customerId && ObjectId.isValid(updates.customerId)) {
+        updates.customerId = new ObjectId(updates.customerId);
+      }
       if (updates.expectedCloseDate) updates.expectedCloseDate = new Date(updates.expectedCloseDate);
 
       const result = await dealColl.findOneAndUpdate(
@@ -1358,6 +1390,21 @@ module.exports = function crmRoutes(db, io) {
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: 'Lỗi cập nhật Deal', details: err.message });
+    }
+  });
+
+  router.delete('/deals/:id', auth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID Deal không hợp lệ' });
+
+      const result = await dealColl.deleteOne({ _id: new ObjectId(id) });
+      if (result.deletedCount === 0) return res.status(404).json({ error: 'Không tìm thấy Deal' });
+
+      io.to('crm_room').emit('crm:deal_deleted', { id });
+      res.json({ message: 'Xóa Deal thành công', id });
+    } catch (err) {
+      res.status(500).json({ error: 'Lỗi xóa Deal', details: err.message });
     }
   });
 

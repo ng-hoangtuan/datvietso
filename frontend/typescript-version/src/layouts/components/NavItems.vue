@@ -124,12 +124,12 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
     }" />
   </VerticalNavGroup>
   <VerticalNavLink :item="{
-    title: 'Chat Trò chuyện',
+    title: 'Trò Chuyện',
     icon: 'ri-wechat-line',
     to: '/chat',
   }" />
   <VerticalNavLink :item="{
-    title: 'Calendar',
+    title: 'Lịch Công Việc',
     icon: 'ri-calendar-line',
     to: '/calendar',
   }" />
@@ -141,8 +141,8 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
   }" />
 
   <VerticalNavLink :item="{
-    title: 'Phân quyền & Vai trò',
-    icon: 'ri-shield-key-line',
+    title: 'Phân Quyền',
+    icon: 'ri-shield-user-line',
     to: '/permissions',
   }" />
 

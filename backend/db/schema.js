@@ -493,6 +493,8 @@ const COLLECTIONS = [
         action: enumOf(
           'CREATE', 'UPDATE', 'DELETE', 'ASSIGN', 'REVOKE', 'ACTIVATE',
           'STATUS_CHANGE', 'MAINTENANCE', 'VIEW_SECRET', 'KEY_BURNED', 'OFFBOARD',
+          'LICENSE_ACTIVATED', 'POOL_KEY_ALLOCATED', 'DIRECT_DISPATCH_COMPLETED',
+          'REASSIGN_COMPLETED', 'POOL_KEYS_IMPORTED', 'KEY_RETURNED_TO_POOL', 'POOL_KEY_REVEALED',
         ),
         actorId: oidN,
         actorName: str,

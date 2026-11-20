@@ -330,31 +330,18 @@ const formatDate = (d: any) => {
     <!-- Tiêu đề trang chuẩn Materio (Thu gọn vừa màn hình) -->
     <div class="mb-3">
       <h4 class="text-subtitle-1 font-weight-bold mb-0">
-        Danh sách Vai trò &amp; Phân quyền (Roles &amp; Permissions)
+        Phân Quyền &amp; Vai Trò
       </h4>
-      <div class="text-caption text-medium-emphasis">
-        Phân quyền truy cập tính năng &amp; phạm vi dữ liệu (PBAC &amp; Data Scope) cho nhân sự công ty
-      </div>
     </div>
 
     <!-- Thông báo kết quả -->
-    <v-snackbar
-      :model-value="!!store.lastSuccess"
-      color="success"
-      location="top"
-      :timeout="4000"
-      @update:model-value="store.lastSuccess = ''"
-    >
+    <v-snackbar :model-value="!!store.lastSuccess" color="success" location="top" :timeout="4000"
+      @update:model-value="store.lastSuccess = ''">
       {{ store.lastSuccess }}
     </v-snackbar>
 
-    <v-snackbar
-      :model-value="!!store.lastError"
-      color="error"
-      location="top"
-      :timeout="6000"
-      @update:model-value="store.lastError = ''"
-    >
+    <v-snackbar :model-value="!!store.lastError" color="error" location="top" :timeout="6000"
+      @update:model-value="store.lastError = ''">
       {{ store.lastError }}
     </v-snackbar>
 
@@ -363,13 +350,7 @@ const formatDate = (d: any) => {
     <!-- =================================================================== -->
     <v-row class="mb-3" dense>
       <!-- Các thẻ vai trò mẫu -->
-      <v-col
-        v-for="role in store.roles"
-        :key="role.code"
-        cols="12"
-        sm="6"
-        lg="4"
-      >
+      <v-col v-for="role in store.roles" :key="role.code" cols="12" sm="6" lg="4">
         <v-card class="rounded-lg fill-height d-flex flex-column justify-space-between role-card">
           <v-card-text class="pa-3 pb-1">
             <!-- Dòng trên: Tổng số users & Nhóm Avatar xếp đè -->
@@ -379,24 +360,13 @@ const formatDate = (d: any) => {
               </span>
 
               <div class="avatar-group d-flex align-center">
-                <v-avatar
-                  v-for="(u, idx) in getRoleUsers(role.code).slice(0, 4)"
-                  :key="u.id"
-                  size="26"
-                  class="avatar-item border"
-                  :style="{ zIndex: 10 - idx }"
-                >
+                <v-avatar v-for="(u, idx) in getRoleUsers(role.code).slice(0, 4)" :key="u.id" size="26"
+                  class="avatar-item border" :style="{ zIndex: 10 - idx }">
                   <v-img :src="u.avatar" />
                 </v-avatar>
 
-                <v-avatar
-                  v-if="getRoleUsers(role.code).length > 4"
-                  size="26"
-                  color="primary"
-                  variant="tonal"
-                  class="avatar-item border text-caption font-weight-bold"
-                  style="z-index: 5; font-size: 10px;"
-                >
+                <v-avatar v-if="getRoleUsers(role.code).length > 4" size="26" color="primary" variant="tonal"
+                  class="avatar-item border text-caption font-weight-bold" style="z-index: 5; font-size: 10px;">
                   +{{ getRoleUsers(role.code).length - 4 }}
                 </v-avatar>
               </div>
@@ -408,13 +378,8 @@ const formatDate = (d: any) => {
                 <v-icon :icon="resolveRoleIcon(role.code)" :color="resolveRoleColor(role.code)" size="16" />
                 {{ role.name }}
               </h5>
-              <v-chip
-                size="x-small"
-                :color="DATA_SCOPE_INFO[role.defaultDataScope]?.color || 'primary'"
-                variant="tonal"
-                class="font-weight-bold"
-                style="height: 18px; font-size: 10px;"
-              >
+              <v-chip size="x-small" :color="DATA_SCOPE_INFO[role.defaultDataScope]?.color || 'primary'" variant="tonal"
+                class="font-weight-bold" style="height: 18px; font-size: 10px;">
                 {{ role.defaultDataScope }}
               </v-chip>
             </div>
@@ -427,22 +392,13 @@ const formatDate = (d: any) => {
           <v-card-text class="pa-3 pt-0">
             <!-- Nút hành động đáy thẻ -->
             <div class="d-flex justify-space-between align-center pt-1 border-t">
-              <a
-                href="javascript:void(0)"
-                class="text-primary font-weight-bold text-caption text-decoration-none"
-                @click="openEditRoleDialog(role)"
-              >
+              <a href="javascript:void(0)" class="text-primary font-weight-bold text-caption text-decoration-none"
+                @click="openEditRoleDialog(role)">
                 Chỉnh sửa vai trò
               </a>
 
-              <v-btn
-                icon="ri-file-copy-line"
-                variant="text"
-                size="x-small"
-                color="medium-emphasis"
-                title="Sao chép cấu hình mẫu"
-                @click="copyRoleTemplate(role)"
-              />
+              <v-btn icon="ri-file-copy-line" variant="text" size="x-small" color="medium-emphasis"
+                title="Sao chép cấu hình mẫu" @click="copyRoleTemplate(role)" />
             </div>
           </v-card-text>
         </v-card>
@@ -450,11 +406,9 @@ const formatDate = (d: any) => {
 
       <!-- Thẻ thứ 6: Thêm vai trò mới (Add New Role Card - Compact) -->
       <v-col cols="12" sm="6" lg="4">
-        <v-card
-          variant="outlined"
+        <v-card variant="outlined"
           class="rounded-lg fill-height d-flex flex-column justify-center align-center pa-3 text-center border-dashed add-role-card cursor-pointer"
-          @click="openAddRoleDialog"
-        >
+          @click="openAddRoleDialog">
           <v-avatar size="34" color="primary" variant="tonal" class="mb-1">
             <v-icon icon="ri-user-add-line" size="18" />
           </v-avatar>
@@ -487,14 +441,8 @@ const formatDate = (d: any) => {
           </div>
 
           <div class="d-flex gap-1">
-            <v-btn
-              variant="outlined"
-              color="primary"
-              size="small"
-              prepend-icon="ri-refresh-line"
-              :loading="store.isLoading"
-              @click="store.fetchMatrix()"
-            >
+            <v-btn variant="outlined" color="primary" size="small" prepend-icon="ri-refresh-line"
+              :loading="store.isLoading" @click="store.fetchMatrix()">
               Làm mới
             </v-btn>
           </div>
@@ -505,46 +453,17 @@ const formatDate = (d: any) => {
 
       <!-- Thanh bộ lọc toolbar phong cách Materio (Compact) -->
       <div class="d-flex flex-wrap align-center gap-2 py-2 px-3 bg-surface">
-        <v-text-field
-          v-model="searchQuery"
-          placeholder="Tìm tên, email, mã NV..."
-          density="compact"
-          variant="outlined"
-          prepend-inner-icon="ri-search-line"
-          hide-details
-          clearable
-          style="max-width: 200px; min-width: 140px;"
-        />
+        <v-text-field v-model="searchQuery" placeholder="Tìm tên, email, mã NV..." density="compact" variant="outlined"
+          prepend-inner-icon="ri-search-line" hide-details clearable style="max-width: 200px; min-width: 140px;" />
 
-        <v-select
-          v-model="selectedRoleFilter"
-          :items="roleFilterOptions"
-          label="Chọn vai trò"
-          density="compact"
-          variant="outlined"
-          hide-details
-          style="max-width: 170px; min-width: 130px;"
-        />
+        <v-select v-model="selectedRoleFilter" :items="roleFilterOptions" label="Chọn vai trò" density="compact"
+          variant="outlined" hide-details style="max-width: 170px; min-width: 130px;" />
 
-        <v-select
-          v-model="selectedScopeFilter"
-          :items="scopeFilterOptions"
-          label="Phạm vi dữ liệu"
-          density="compact"
-          variant="outlined"
-          hide-details
-          style="max-width: 170px; min-width: 130px;"
-        />
+        <v-select v-model="selectedScopeFilter" :items="scopeFilterOptions" label="Phạm vi dữ liệu" density="compact"
+          variant="outlined" hide-details style="max-width: 170px; min-width: 130px;" />
 
-        <v-select
-          v-model="selectedDeptFilter"
-          :items="departments"
-          label="Phòng ban"
-          density="compact"
-          variant="outlined"
-          hide-details
-          style="max-width: 170px; min-width: 130px;"
-        />
+        <v-select v-model="selectedDeptFilter" :items="departments" label="Phòng ban" density="compact"
+          variant="outlined" hide-details style="max-width: 170px; min-width: 130px;" />
       </div>
 
       <v-divider />
@@ -573,14 +492,8 @@ const formatDate = (d: any) => {
                 <div>
                   <div class="font-weight-bold text-body-2 d-flex align-center">
                     {{ u.fullName }}
-                    <v-icon
-                      v-if="u.isSuperAdmin"
-                      icon="ri-shield-star-fill"
-                      color="warning"
-                      size="14"
-                      class="ml-1"
-                      title="Super Admin"
-                    />
+                    <v-icon v-if="u.isSuperAdmin" icon="ri-shield-star-fill" color="warning" size="14" class="ml-1"
+                      title="Super Admin" />
                   </div>
                   <div class="text-caption text-medium-emphasis" style="font-size: 11px;">{{ u.email }}</div>
                 </div>
@@ -611,26 +524,17 @@ const formatDate = (d: any) => {
 
             <!-- Phạm vi dữ liệu (Data Scope) -->
             <td class="text-center">
-              <v-chip
-                size="small"
+              <v-chip size="small"
                 :color="u.dataScope === 'ALL' ? 'error' : u.dataScope === 'DEPARTMENT' ? 'warning' : 'info'"
-                variant="tonal"
-                class="font-weight-bold"
-                style="height: 20px; font-size: 10.5px;"
-              >
+                variant="tonal" class="font-weight-bold" style="height: 20px; font-size: 10.5px;">
                 {{ u.dataScope || 'ASSIGNED' }}
               </v-chip>
             </td>
 
             <!-- Trạng thái -->
             <td class="text-center">
-              <v-chip
-                size="small"
-                :color="u.status === 'ACTIVE' ? 'success' : 'secondary'"
-                variant="tonal"
-                class="font-weight-medium"
-                style="height: 20px; font-size: 10.5px;"
-              >
+              <v-chip size="small" :color="u.status === 'ACTIVE' ? 'success' : 'secondary'" variant="tonal"
+                class="font-weight-medium" style="height: 20px; font-size: 10.5px;">
                 {{ u.status === 'ACTIVE' ? 'Hoạt động' : 'Tạm dừng' }}
               </v-chip>
             </td>
@@ -638,23 +542,13 @@ const formatDate = (d: any) => {
             <!-- Hành động -->
             <td class="text-right">
               <div class="d-flex align-center justify-end gap-1">
-                <v-btn
-                  size="small"
-                  color="primary"
-                  variant="tonal"
-                  prepend-icon="ri-file-user-line"
-                  @click="openUserPermissionsDialog(u)"
-                >
+                <v-btn size="small" color="primary" variant="tonal" prepend-icon="ri-file-user-line"
+                  @click="openUserPermissionsDialog(u)">
                   Chi tiết
                 </v-btn>
 
-                <v-btn
-                  size="small"
-                  variant="text"
-                  icon="ri-history-line"
-                  title="Xem lịch sử phân quyền"
-                  @click="openHistoryDialog(u)"
-                />
+                <v-btn size="small" variant="text" icon="ri-history-line" title="Xem lịch sử phân quyền"
+                  @click="openHistoryDialog(u)" />
               </div>
             </td>
           </tr>
@@ -677,7 +571,8 @@ const formatDate = (d: any) => {
         <v-card-title class="font-weight-bold d-flex align-center justify-space-between pa-4 border-b">
           <div>
             <div class="text-h6 font-weight-bold">
-              {{ dialogMode === 'USER' ? `Phân quyền nhân sự: ${formRoleName}` : `Chỉnh sửa cấu hình: ${formRoleName}` }}
+              {{ dialogMode === 'USER' ? `Phân quyền nhân sự: ${formRoleName}` : `Chỉnh sửa cấu hình: ${formRoleName}`
+              }}
             </div>
             <div class="text-caption text-medium-emphasis">
               Cấu hình phạm vi dữ liệu (Data Scope) và ma trận quyền hành động chi tiết
@@ -697,7 +592,8 @@ const formatDate = (d: any) => {
                 <div>
                   <div class="font-weight-bold text-body-1 d-flex align-center">
                     {{ targetUser.fullName }}
-                    <span class="font-mono text-caption text-primary ml-2 font-weight-bold">({{ targetUser.employeeCode }})</span>
+                    <span class="font-mono text-caption text-primary ml-2 font-weight-bold">({{ targetUser.employeeCode
+                    }})</span>
                   </div>
                   <div class="text-caption text-medium-emphasis">
                     {{ targetUser.email }} · {{ targetUser.department }} · {{ targetUser.position || 'Chức vụ' }}
@@ -706,16 +602,12 @@ const formatDate = (d: any) => {
               </div>
 
               <div class="d-flex align-center gap-2">
-                <v-chip size="small" :color="resolveRoleColor(targetUser.role)" variant="tonal" class="font-weight-medium">
+                <v-chip size="small" :color="resolveRoleColor(targetUser.role)" variant="tonal"
+                  class="font-weight-medium">
                   {{ resolveRoleName(targetUser.role, targetUser.roleTemplate) }}
                 </v-chip>
-                <v-btn
-                  size="small"
-                  variant="outlined"
-                  color="secondary"
-                  prepend-icon="ri-history-line"
-                  @click="openHistoryDialog(targetUser)"
-                >
+                <v-btn size="small" variant="outlined" color="secondary" prepend-icon="ri-history-line"
+                  @click="openHistoryDialog(targetUser)">
                   Nhật ký cấp quyền
                 </v-btn>
               </div>
@@ -723,15 +615,10 @@ const formatDate = (d: any) => {
           </v-card>
 
           <!-- Alert bảo vệ Super Admin -->
-          <v-alert
-            v-if="targetUser?.isSuperAdmin"
-            type="warning"
-            variant="tonal"
-            density="compact"
-            class="mb-3 py-1"
-            icon="ri-shield-alert-line"
-          >
-            <strong>Tài khoản Super Admin:</strong> Phạm vi dữ liệu được khóa cố định ở mức <code>ALL</code> và không thể gỡ quyền quản trị <code>iam.edit</code>.
+          <v-alert v-if="targetUser?.isSuperAdmin" type="warning" variant="tonal" density="compact" class="mb-3 py-1"
+            icon="ri-shield-alert-line">
+            <strong>Tài khoản Super Admin:</strong> Phạm vi dữ liệu được khóa cố định ở mức <code>ALL</code> và không
+            thể gỡ quyền quản trị <code>iam.edit</code>.
           </v-alert>
 
           <!-- 1. GÁN NHANH THEO MẪU VAI TRÒ (ROLE TEMPLATE) -->
@@ -741,15 +628,9 @@ const formatDate = (d: any) => {
               Áp dụng nhanh theo Nhóm quyền mẫu (Role Template):
             </div>
             <div class="d-flex flex-wrap gap-2">
-              <v-btn
-                v-for="r in store.roles"
-                :key="r.code"
-                size="small"
-                variant="outlined"
-                :color="formRoleTemplate === r.code ? 'primary' : 'default'"
-                :prepend-icon="resolveRoleIcon(r.code)"
-                @click="applyTemplateInDialog(r.code)"
-              >
+              <v-btn v-for="r in store.roles" :key="r.code" size="small" variant="outlined"
+                :color="formRoleTemplate === r.code ? 'primary' : 'default'" :prepend-icon="resolveRoleIcon(r.code)"
+                @click="applyTemplateInDialog(r.code)">
                 {{ r.name }}
               </v-btn>
             </div>
@@ -762,21 +643,11 @@ const formatDate = (d: any) => {
               Phân tầng Phạm vi Dữ liệu (Data Scope):
             </div>
             <v-row>
-              <v-col
-                v-for="(info, scopeKey) in DATA_SCOPE_INFO"
-                :key="scopeKey"
-                cols="12"
-                md="4"
-              >
-                <v-card
-                  variant="outlined"
-                  class="pa-3 rounded-lg cursor-pointer fill-height transition-all"
-                  :class="{
-                    'border-primary bg-primary-lighten-5 ring-1': formDataScope === scopeKey,
-                    'opacity-60': targetUser?.isSuperAdmin && scopeKey !== 'ALL',
-                  }"
-                  @click="!targetUser?.isSuperAdmin && (formDataScope = scopeKey)"
-                >
+              <v-col v-for="(info, scopeKey) in DATA_SCOPE_INFO" :key="scopeKey" cols="12" md="4">
+                <v-card variant="outlined" class="pa-3 rounded-lg cursor-pointer fill-height transition-all" :class="{
+                  'border-primary bg-primary-lighten-5 ring-1': formDataScope === scopeKey,
+                  'opacity-60': targetUser?.isSuperAdmin && scopeKey !== 'ALL',
+                }" @click="!targetUser?.isSuperAdmin && (formDataScope = scopeKey)">
                   <div class="d-flex align-center justify-space-between mb-1">
                     <span class="font-weight-bold text-body-2 d-flex align-center gap-1">
                       <v-icon :icon="info.icon" :color="info.color" size="18" />
@@ -784,9 +655,7 @@ const formatDate = (d: any) => {
                     </span>
                     <v-icon
                       :icon="formDataScope === scopeKey ? 'ri-radio-button-fill' : 'ri-checkbox-blank-circle-line'"
-                      :color="formDataScope === scopeKey ? 'primary' : 'medium-emphasis'"
-                      size="18"
-                    />
+                      :color="formDataScope === scopeKey ? 'primary' : 'medium-emphasis'" size="18" />
                   </div>
                   <div class="text-caption text-medium-emphasis">
                     {{ info.desc }}
@@ -801,7 +670,8 @@ const formatDate = (d: any) => {
             <div class="d-flex align-center justify-space-between mb-2">
               <div class="text-subtitle-2 font-weight-bold d-flex align-center gap-1">
                 <v-icon icon="ri-list-check-2" color="primary" size="18" />
-                Quyền hạn vai trò (Role Permissions - {{ formPermCodes.length }}/{{ store.permissions.length }} được cấp):
+                Quyền hạn vai trò (Role Permissions - {{ formPermCodes.length }}/{{ store.permissions.length }} được
+                cấp):
               </div>
             </div>
 
@@ -814,12 +684,8 @@ const formatDate = (d: any) => {
                   <th colspan="3" class="text-right">
                     <div class="d-flex align-center justify-end gap-2">
                       <span class="text-caption font-weight-bold text-uppercase">Toàn quyền Quản trị (Select All)</span>
-                      <v-checkbox-btn
-                        :model-value="isAllSelected"
-                        color="primary"
-                        density="compact"
-                        @click="toggleSelectAll"
-                      />
+                      <v-checkbox-btn :model-value="isAllSelected" color="primary" density="compact"
+                        @click="toggleSelectAll" />
                     </div>
                   </th>
                 </tr>
@@ -834,42 +700,26 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('qlts.view')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('qlts.view')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('qlts.view')" color="primary"
+                          density="compact" @click="togglePerm('qlts.view')" />
                         <span class="text-body-2">Xem tài sản (qlts.view)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('qlts.create')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('qlts.create')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('qlts.create')" color="primary"
+                          density="compact" @click="togglePerm('qlts.create')" />
                         <span class="text-body-2">Thêm mới (qlts.create)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('qlts.update')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('qlts.update')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('qlts.update')" color="primary"
+                          density="compact" @click="togglePerm('qlts.update')" />
                         <span class="text-body-2">Chỉnh sửa (qlts.update)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('qlts.delete')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('qlts.delete')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('qlts.delete')" color="primary"
+                          density="compact" @click="togglePerm('qlts.delete')" />
                         <span class="text-body-2">Xóa (qlts.delete)</span>
                       </label>
                     </div>
@@ -885,32 +735,20 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('pool.view')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('pool.view')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('pool.view')" color="primary"
+                          density="compact" @click="togglePerm('pool.view')" />
                         <span class="text-body-2">Xem kho Key (pool.view)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('pool.manage')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('pool.manage')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('pool.manage')" color="primary"
+                          density="compact" @click="togglePerm('pool.manage')" />
                         <span class="text-body-2">Nhập kho Key (pool.manage)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('license.renew_revoke')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('license.renew_revoke')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('license.renew_revoke')" color="primary"
+                          density="compact" @click="togglePerm('license.renew_revoke')" />
                         <span class="text-body-2">Gia hạn / Thu hồi (license.renew_revoke)</span>
                       </label>
                     </div>
@@ -926,32 +764,20 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('license.assign_staff')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('license.assign_staff')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('license.assign_staff')" color="primary"
+                          density="compact" @click="togglePerm('license.assign_staff')" />
                         <span class="text-body-2">Chỉ định IT (license.assign_staff)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('license.allocate_key')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('license.allocate_key')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('license.allocate_key')" color="primary"
+                          density="compact" @click="togglePerm('license.allocate_key')" />
                         <span class="text-body-2">Xuất Key từ Pool (license.allocate_key)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('license.execute')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('license.execute')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('license.execute')" color="primary"
+                          density="compact" @click="togglePerm('license.execute')" />
                         <span class="text-body-2">Kích hoạt cho khách (license.execute)</span>
                       </label>
                     </div>
@@ -967,22 +793,14 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('crm.view')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('crm.view')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('crm.view')" color="primary"
+                          density="compact" @click="togglePerm('crm.view')" />
                         <span class="text-body-2">Xem khách hàng (crm.view)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('crm.manage')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('crm.manage')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('crm.manage')" color="primary"
+                          density="compact" @click="togglePerm('crm.manage')" />
                         <span class="text-body-2">Thêm / Sửa khách hàng (crm.manage)</span>
                       </label>
                     </div>
@@ -998,12 +816,8 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('chat.manage_tag')"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('chat.manage_tag')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('chat.manage_tag')" color="primary"
+                          density="compact" @click="togglePerm('chat.manage_tag')" />
                         <span class="text-body-2">Gắn/gỡ Tag phòng ban nhân sự (chat.manage_tag)</span>
                       </label>
                     </div>
@@ -1019,24 +833,16 @@ const formatDate = (d: any) => {
                   <td colspan="3">
                     <div class="d-flex flex-wrap gap-4 align-center">
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('iam.view')"
-                          :disabled="targetUser?.isSuperAdmin"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('iam.view')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('iam.view')"
+                          :disabled="targetUser?.isSuperAdmin" color="primary" density="compact"
+                          @click="togglePerm('iam.view')" />
                         <span class="text-body-2">Xem Tab phân quyền (iam.view)</span>
                       </label>
 
                       <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn
-                          :model-value="formPermCodes.includes('iam.edit')"
-                          :disabled="targetUser?.isSuperAdmin"
-                          color="primary"
-                          density="compact"
-                          @click="togglePerm('iam.edit')"
-                        />
+                        <v-checkbox-btn :model-value="formPermCodes.includes('iam.edit')"
+                          :disabled="targetUser?.isSuperAdmin" color="primary" density="compact"
+                          @click="togglePerm('iam.edit')" />
                         <span class="text-body-2">Cấp / Thu hồi quyền (iam.edit)</span>
                       </label>
                     </div>
@@ -1048,13 +854,8 @@ const formatDate = (d: any) => {
 
           <!-- Ghi chú phân quyền -->
           <div class="mt-4">
-            <v-text-field
-              v-model="formNote"
-              label="Ghi chú lý do thay đổi quyền (tùy chọn)"
-              density="compact"
-              variant="outlined"
-              hide-details
-            />
+            <v-text-field v-model="formNote" label="Ghi chú lý do thay đổi quyền (tùy chọn)" density="compact"
+              variant="outlined" hide-details />
           </div>
         </v-card-text>
 
@@ -1062,12 +863,7 @@ const formatDate = (d: any) => {
           <v-btn variant="outlined" color="secondary" @click="editDialogOpen = false">
             Hủy bỏ
           </v-btn>
-          <v-btn
-            color="primary"
-            prepend-icon="ri-check-line"
-            :loading="isSubmitting"
-            @click="handleSaveDialog"
-          >
+          <v-btn color="primary" prepend-icon="ri-check-line" :loading="isSubmitting" @click="handleSaveDialog">
             Lưu thay đổi
           </v-btn>
         </v-card-actions>
@@ -1091,12 +887,7 @@ const formatDate = (d: any) => {
 
         <v-card-text class="pa-4">
           <v-timeline density="compact" side="end">
-            <v-timeline-item
-              v-for="(h, idx) in userHistory"
-              :key="idx"
-              dot-color="primary"
-              size="small"
-            >
+            <v-timeline-item v-for="(h, idx) in userHistory" :key="idx" dot-color="primary" size="small">
               <div class="d-flex justify-space-between align-center mb-1">
                 <span class="font-weight-bold text-body-2">{{ h.grantedByName || 'Admin' }}</span>
                 <span class="text-caption text-medium-emphasis">{{ formatDate(h.at) }}</span>
@@ -1125,22 +916,36 @@ const formatDate = (d: any) => {
 </template>
 
 <style scoped>
-.gap-1 { gap: 4px; }
-.gap-2 { gap: 8px; }
-.gap-3 { gap: 12px; }
-.gap-4 { gap: 16px; }
+.gap-1 {
+  gap: 4px;
+}
+
+.gap-2 {
+  gap: 8px;
+}
+
+.gap-3 {
+  gap: 12px;
+}
+
+.gap-4 {
+  gap: 16px;
+}
 
 /* Nhóm avatar xếp đè giống Materio Roles */
 .avatar-group {
   display: flex;
 }
+
 .avatar-item {
   margin-left: -8px;
   transition: transform 0.2s;
 }
+
 .avatar-item:first-child {
   margin-left: 0;
 }
+
 .avatar-item:hover {
   transform: translateY(-2px);
   z-index: 20 !important;
@@ -1149,6 +954,7 @@ const formatDate = (d: any) => {
 .role-card {
   transition: transform 0.2s, box-shadow 0.2s;
 }
+
 .role-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 18px 0 rgba(0, 0, 0, 0.08);
@@ -1159,13 +965,20 @@ const formatDate = (d: any) => {
   border-width: 2px !important;
   transition: all 0.2s;
 }
+
 .add-role-card:hover {
   border-color: rgb(var(--v-theme-primary)) !important;
   background-color: rgba(var(--v-theme-primary), 0.04);
 }
 
-.cursor-pointer { cursor: pointer; }
-.transition-all { transition: all 0.2s ease-in-out; }
+.cursor-pointer {
+  cursor: pointer;
+}
+
+.transition-all {
+  transition: all 0.2s ease-in-out;
+}
+
 .line-clamp-1 {
   display: -webkit-box;
   -webkit-line-clamp: 1;

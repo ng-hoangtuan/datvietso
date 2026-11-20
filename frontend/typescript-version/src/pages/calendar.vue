@@ -65,6 +65,181 @@ const viewDate = ref(new Date())
 // Tên thứ trong tuần
 const weekDays = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật']
 
+// Trạng thái bộ chọn lịch inline trong Popup Form (chọn 1 ngày họp duy nhất)
+const formPickerMonth = ref(new Date())
+
+const currentFormPickerTitle = computed(() => {
+  const y = formPickerMonth.value.getFullYear()
+  const m = formPickerMonth.value.getMonth() + 1
+  return `Tháng ${m}, ${y}`
+})
+
+const prevFormPickerMonth = () => {
+  formPickerMonth.value = new Date(formPickerMonth.value.getFullYear(), formPickerMonth.value.getMonth() - 1, 1)
+}
+
+const nextFormPickerMonth = () => {
+  formPickerMonth.value = new Date(formPickerMonth.value.getFullYear(), formPickerMonth.value.getMonth() + 1, 1)
+}
+
+// Format hiển thị ngày DD/MM/YYYY
+const formatDateDisplay = (isoDateStr: string) => {
+  if (!isoDateStr) return ''
+  const parts = isoDateStr.split('-')
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`
+  return isoDateStr
+}
+
+// Tính toán danh sách ngày cho bộ lịch form (chọn 1 ngày họp duy nhất)
+const formPickerDays = computed(() => {
+  const baseDate = formPickerMonth.value
+  const year = baseDate.getFullYear()
+  const month = baseDate.getMonth()
+  const firstDay = new Date(year, month, 1)
+  const lastDay = new Date(year, month + 1, 0)
+
+  // Thứ 2 = 0, Chủ nhật = 6
+  let startDayOfWeek = firstDay.getDay() - 1
+  if (startDayOfWeek === -1) startDayOfWeek = 6
+
+  const days: {
+    dateStr: string
+    dayNumber: number
+    isCurrentMonth: boolean
+    isSelected: boolean
+    isToday: boolean
+  }[] = []
+
+  const todayStr = formatDateKey(new Date())
+  const selectedDateStr = eventForm.value.startDate
+
+  // Ngày tháng trước đệm đầu
+  const prevMonthLastDay = new Date(year, month, 0).getDate()
+  for (let i = startDayOfWeek - 1; i >= 0; i--) {
+    const d = prevMonthLastDay - i
+    const m = month === 0 ? 12 : month
+    const y = month === 0 ? year - 1 : year
+    const dStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    days.push({
+      dateStr: dStr,
+      dayNumber: d,
+      isCurrentMonth: false,
+      isSelected: dStr === selectedDateStr,
+      isToday: dStr === todayStr,
+      isPast: dStr < todayStr,
+    })
+  }
+
+  // Ngày trong tháng hiện tại
+  for (let d = 1; d <= lastDay.getDate(); d++) {
+    const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    days.push({
+      dateStr: dStr,
+      dayNumber: d,
+      isCurrentMonth: true,
+      isSelected: dStr === selectedDateStr,
+      isToday: dStr === todayStr,
+      isPast: dStr < todayStr,
+    })
+  }
+
+  // Ngày tháng sau đệm cuối
+  const remaining = (7 - (days.length % 7)) % 7
+  for (let d = 1; d <= remaining; d++) {
+    const m = month === 11 ? 1 : month + 2
+    const y = month === 11 ? year + 1 : year
+    const dStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    days.push({
+      dateStr: dStr,
+      dayNumber: d,
+      isCurrentMonth: false,
+      isSelected: dStr === selectedDateStr,
+      isToday: dStr === todayStr,
+      isPast: dStr < todayStr,
+    })
+  }
+
+  return days
+})
+
+// Trạng thái thông báo lỗi ngày giờ không hợp lệ
+const formError = ref<string>('')
+
+// Kiểm tra tính hợp lệ của thời gian họp
+const validateFormDateTime = (): boolean => {
+  if (!eventForm.value.startDate) return true
+  const now = new Date()
+  const todayStr = formatDateKey(now)
+
+  // Khi tạo mới: Không cho phép chọn ngày đã qua
+  if (!isEditDialogOpen.value && eventForm.value.startDate < todayStr) {
+    formError.value = 'Không thể đặt lịch họp vào ngày trong quá khứ. Vui lòng chọn ngày từ hôm nay trở đi.'
+    return false
+  }
+
+  if (eventForm.value.startTime) {
+    const startIso = `${eventForm.value.startDate}T${eventForm.value.startTime}:00`
+    const startObj = new Date(startIso)
+
+    // Khi tạo mới: Không cho phép giờ bắt đầu đã qua (dung sai 2 phút)
+    if (!isEditDialogOpen.value && startObj.getTime() < now.getTime() - 2 * 60 * 1000) {
+      formError.value = 'Thời gian bắt đầu họp đã trôi qua. Vui lòng chọn khung giờ từ hiện tại trở đi.'
+      return false
+    }
+
+    if (eventForm.value.endTime) {
+      const endIso = `${eventForm.value.endDate || eventForm.value.startDate}T${eventForm.value.endTime}:00`
+      const endObj = new Date(endIso)
+      if (endObj <= startObj) {
+        formError.value = 'Thời gian kết thúc cuộc họp phải sau thời gian bắt đầu.'
+        return false
+      }
+    }
+  }
+
+  formError.value = ''
+  return true
+}
+
+watch(
+  () => [eventForm.value.startDate, eventForm.value.startTime, eventForm.value.endTime],
+  () => {
+    validateFormDateTime()
+  }
+)
+
+const onSelectFormDay = (dateStr: string) => {
+  const todayStr = formatDateKey(new Date())
+  if (!isEditDialogOpen.value && dateStr < todayStr) {
+    formError.value = 'Không thể đặt lịch họp vào ngày trong quá khứ. Vui lòng chọn ngày từ hôm nay trở đi.'
+    return
+  }
+  formError.value = ''
+  eventForm.value.startDate = dateStr
+  eventForm.value.endDate = dateStr
+  validateFormDateTime()
+}
+
+// Danh sách các khung giờ chọn nhanh (cách nhau 30 phút)
+const timeOptions = [
+  '06:00', '06:30', '07:00', '07:30', '08:00', '08:30',
+  '09:00', '09:30', '10:00', '10:30', '11:00', '11:30',
+  '12:00', '12:30', '13:00', '13:30', '14:00', '14:30',
+  '15:00', '15:30', '16:00', '16:30', '17:00', '17:30',
+  '18:00', '18:30', '19:00', '19:30', '20:00', '20:30',
+  '21:00', '21:30', '22:00',
+]
+
+// Chọn nhanh thời lượng cuộc họp
+const setDuration = (hours: number) => {
+  if (!eventForm.value.startTime) return
+  const [h, m] = eventForm.value.startTime.split(':').map(Number)
+  const totalMins = (h || 0) * 60 + (m || 0) + Math.round(hours * 60)
+  const endH = Math.floor(totalMins / 60) % 24
+  const endM = totalMins % 60
+  eventForm.value.endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
+}
+
 onMounted(async () => {
   await Promise.all([
     calendarStore.fetchCategories(),
@@ -277,16 +452,39 @@ const weekDaysList = computed(() => {
 
 // Mở Drawer thêm sự kiện
 function openAddEventDrawer(defaultDate?: Date) {
-  const d = defaultDate || new Date()
+  const now = new Date()
+  const d = defaultDate || now
   const dateStr = formatDateKey(d)
+
+  // Khởi tạo giờ bắt đầu và kết thúc thông minh (tròn 30 phút kế tiếp nếu là hôm nay)
+  let defaultStart = '09:00'
+  let defaultEnd = '10:00'
+
+  if (dateStr === formatDateKey(now)) {
+    const currentMins = now.getMinutes()
+    const nextSlot = new Date(now)
+    if (currentMins < 30) {
+      nextSlot.setMinutes(30, 0, 0)
+    } else {
+      nextSlot.setHours(now.getHours() + 1, 0, 0, 0)
+    }
+    const h = String(nextSlot.getHours()).padStart(2, '0')
+    const m = String(nextSlot.getMinutes()).padStart(2, '0')
+    defaultStart = `${h}:${m}`
+
+    const endSlot = new Date(nextSlot.getTime() + 60 * 60 * 1000)
+    const eh = String(endSlot.getHours()).padStart(2, '0')
+    const em = String(endSlot.getMinutes()).padStart(2, '0')
+    defaultEnd = `${eh}:${em}`
+  }
 
   eventForm.value = {
     title: '',
     categoryId: calendarStore.categories[0]?._id || null,
     startDate: dateStr,
-    startTime: '09:00',
+    startTime: defaultStart,
     endDate: dateStr,
-    endTime: '10:00',
+    endTime: defaultEnd,
     isAllDay: false,
     location: '',
     meetingUrl: '',
@@ -295,6 +493,8 @@ function openAddEventDrawer(defaultDate?: Date) {
     description: '',
     attendees: [],
   }
+  formError.value = ''
+  formPickerMonth.value = new Date(d)
   calendarStore.relatedOptions = []
   isEditDialogOpen.value = false
   isDrawerOpen.value = true
@@ -304,6 +504,9 @@ function openAddEventDrawer(defaultDate?: Date) {
 function openEditEvent(evt: CalendarEvent) {
   const sDate = new Date(evt.startTime)
   const eDate = new Date(evt.endTime)
+
+  formPickerMonth.value = new Date(sDate)
+  formError.value = ''
 
   // So khớp danh mục chuẩn xác
   const matchedCat = calendarStore.categories.find(
@@ -348,7 +551,18 @@ function openEditEvent(evt: CalendarEvent) {
 
 // Lưu sự kiện (Thêm mới hoặc Cập nhật)
 async function saveEvent() {
-  if (!eventForm.value.title.trim()) return
+  if (!eventForm.value.title.trim()) {
+    formError.value = 'Vui lòng nhập tiêu đề cuộc họp / sự kiện'
+    return
+  }
+
+  // Kiểm tra thời gian quá khứ & logic hợp lệ
+  if (!validateFormDateTime()) {
+    if (formError.value) {
+      alert(formError.value)
+    }
+    return
+  }
 
   isSubmitting.value = true
   try {
@@ -523,21 +737,6 @@ async function confirmDeleteEvent() {
               </div>
             </div>
           </div>
-
-          <!-- Quick Stats / License Shortcut -->
-          <div class="calendar-sidebar-footer mt-auto pt-2">
-            <VCard variant="tonal" color="primary" class="pa-2 rounded-lg">
-              <div class="d-flex align-center mb-1">
-                <VIcon icon="ri-calendar-check-line" size="16" class="mr-1 text-primary" />
-                <span class="text-caption font-weight-bold" style="font-size: 11px;">
-                  {{ calendarStore.filteredEvents.length }} sự kiện khả dụng
-                </span>
-              </div>
-              <p class="text-caption text-medium-emphasis mb-0" style="font-size: 10.5px; line-height: 1.3;">
-                Đồng bộ tự động cùng License, CRM và phòng chat.
-              </p>
-            </VCard>
-          </div>
         </div>
 
         <!-- ======================= 2. MAIN CALENDAR ======================= -->
@@ -572,7 +771,7 @@ async function confirmDeleteEvent() {
             </div>
 
             <!-- Right: Search & View Toggle -->
-            <div class="d-flex align-center gap-2">
+            <div class="d-flex align-center gap-2 flex-shrink-0">
               <!-- Search box -->
               <VTextField
                 v-model="calendarStore.searchQuery"
@@ -581,7 +780,8 @@ async function confirmDeleteEvent() {
                 density="compact"
                 variant="outlined"
                 hide-details
-                style="max-width: 170px;"
+                style="width: 170px;"
+                class="flex-shrink-1"
                 clearable
               />
 
@@ -592,17 +792,19 @@ async function confirmDeleteEvent() {
                 color="primary"
                 density="compact"
                 variant="outlined"
+                divided
+                class="calendar-view-toggle"
               >
-                <VBtn value="month" size="small" class="px-2">
+                <VBtn value="month" size="small" class="view-btn">
                   Tháng
                 </VBtn>
-                <VBtn value="week" size="small" class="px-2">
+                <VBtn value="week" size="small" class="view-btn">
                   Tuần
                 </VBtn>
-                <VBtn value="day" size="small" class="px-2">
+                <VBtn value="day" size="small" class="view-btn">
                   Ngày
                 </VBtn>
-                <VBtn value="list" size="small" class="px-2">
+                <VBtn value="list" size="small" class="view-btn">
                   Danh sách
                 </VBtn>
               </VBtnToggle>
@@ -903,45 +1105,64 @@ async function confirmDeleteEvent() {
       </div>
     </VCard>
 
-    <!-- ======================= 3. EVENT FORM DIALOG (KẾT NỐI DANH SÁCH DỮ LIỆU) ======================= -->
-    <VDialog v-model="isDrawerOpen" max-width="580" scrollable>
+    <!-- ======================= 3. EVENT FORM DIALOG: ĐẶT LỊCH PHÒNG HỌP 3 CỘT ======================= -->
+    <VDialog v-model="isDrawerOpen" max-width="960" scrollable>
       <VCard class="rounded-lg">
-        <VCardItem class="border-b py-2 px-4">
+        <VCardItem class="border-b py-3 px-5">
           <div class="d-flex align-center justify-space-between">
-            <VCardTitle class="text-subtitle-1 font-weight-bold">
-              {{ isEditDialogOpen ? 'Cập nhật sự kiện' : 'Thêm sự kiện mới' }}
+            <VCardTitle class="text-subtitle-1 font-weight-bold d-flex align-center gap-2">
+              <VIcon :icon="isEditDialogOpen ? 'ri-edit-line' : 'ri-calendar-event-line'" color="primary" size="20" />
+              <span>{{ isEditDialogOpen ? 'Cập nhật lịch họp' : 'Đặt lịch phòng họp' }}</span>
             </VCardTitle>
             <VBtn icon variant="text" size="x-small" @click="isDrawerOpen = false">
-              <VIcon icon="ri-close-line" size="18" />
+              <VIcon icon="ri-close-line" size="20" />
             </VBtn>
           </div>
         </VCardItem>
 
-        <VCardText class="pa-4">
+        <VCardText class="pa-5">
+          <!-- Cảnh báo lỗi ngày giờ không hợp lệ -->
+          <VAlert
+            v-if="formError"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mb-3"
+            closable
+            @click:close="formError = ''"
+          >
+            {{ formError }}
+          </VAlert>
+
           <VForm @submit.prevent="saveEvent">
-            <VRow dense>
-              <!-- Tiêu đề -->
-              <VCol cols="12">
+            <VRow class="gy-3">
+              <!-- Hàng trên: Tiêu đề & Danh mục -->
+              <VCol cols="12" sm="8" class="pb-1">
+                <label class="form-field-label">
+                  Tiêu đề cuộc họp / sự kiện <span class="text-error">*</span>
+                </label>
                 <VTextField
                   v-model="eventForm.title"
-                  label="Tiêu đề sự kiện *"
-                  placeholder="Ví dụ: Bàn giao license Microsoft 365, Họp sprint..."
+                  placeholder="Ví dụ: Họp giao ban đầu tuần, Thảo luận dự án DatVietSo..."
                   variant="outlined"
                   density="compact"
+                  hide-details="auto"
                   required
                 />
               </VCol>
 
-              <!-- Danh mục -->
-              <VCol cols="12" md="6">
+              <VCol cols="12" sm="4" class="pb-1">
+                <label class="form-field-label">
+                  Danh mục sự kiện <span class="text-error">*</span>
+                </label>
                 <VSelect
                   v-model="eventForm.categoryId"
-                  label="Danh mục sự kiện *"
                   :items="calendarStore.categories"
                   item-title="name"
                   item-value="_id"
                   variant="outlined"
                   density="compact"
+                  hide-details="auto"
                 >
                   <template #item="{ item, props }">
                     <VListItem v-bind="props">
@@ -965,154 +1186,181 @@ async function confirmDeleteEvent() {
                 </VSelect>
               </VCol>
 
-              <!-- Loại liên kết nghiệp vụ -->
-              <VCol cols="12" md="6">
-                <VSelect
-                  v-model="eventForm.relatedType"
-                  label="Liên kết nghiệp vụ"
-                  :items="[
-                    { title: 'Không liên kết (Chung)', value: 'NONE' },
-                    { title: 'Triển khai License & Bản quyền', value: 'LICENSE' },
-                    { title: 'Khách hàng CRM', value: 'CRM_CUSTOMER' },
-                    { title: 'Thẻ công việc Kanban', value: 'KANBAN_CARD' },
-                  ]"
-                  item-title="title"
-                  item-value="value"
-                  variant="outlined"
-                  density="compact"
-                />
+              <!-- ================= 3 CỘT: 1 NGÀY | 1 GIỜ | 1 THÔNG TIN ================= -->
+              <!-- CỘT 1: CHỌN 1 NGÀY (LỊCH TRỰC QUAN NHƯ SIDEBAR NGOÀI) -->
+              <VCol cols="12" md="4" class="py-1">
+                <div class="column-panel pa-3 rounded-lg border bg-surface h-100 d-flex flex-column justify-center">
+                  <!-- Mini Calendar trực quan -->
+                  <div class="form-mini-calendar pa-2 rounded-lg border bg-surface flex-grow-1 d-flex flex-column justify-center">
+                    <div>
+                      <!-- Header tháng & nút điều hướng -->
+                      <div class="d-flex align-center justify-space-between mb-2 px-1">
+                        <span class="text-caption font-weight-bold text-high-emphasis">
+                          {{ currentFormPickerTitle }}
+                        </span>
+                        <div class="d-flex">
+                          <VBtn icon size="x-small" variant="text" @click="prevFormPickerMonth">
+                            <VIcon icon="ri-arrow-left-s-line" size="16" />
+                          </VBtn>
+                          <VBtn icon size="x-small" variant="text" @click="nextFormPickerMonth">
+                            <VIcon icon="ri-arrow-right-s-line" size="16" />
+                          </VBtn>
+                        </div>
+                      </div>
+
+                      <!-- Lưới 7 thứ & ngày tròn -->
+                      <div class="mini-grid">
+                        <div v-for="w in ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']" :key="w" class="mini-header-cell">
+                          {{ w }}
+                        </div>
+                        <div
+                          v-for="(cell, idx) in formPickerDays"
+                          :key="idx"
+                          class="mini-day-cell"
+                          :class="{
+                            'other-month': !cell.isCurrentMonth,
+                            'is-selected': cell.isSelected,
+                            'is-past': !isEditDialogOpen && cell.isPast,
+                          }"
+                          @click="onSelectFormDay(cell.dateStr)"
+                        >
+                          {{ cell.dayNumber }}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </VCol>
 
-              <!-- Dropdown chọn đối tượng liên kết cụ thể (Được nạp từ DB) -->
-              <VCol v-if="eventForm.relatedType !== 'NONE'" cols="12">
-                <VSelect
-                  v-model="eventForm.relatedId"
-                  :label="relatedTypeLabel"
-                  :items="calendarStore.relatedOptions"
-                  item-title="title"
-                  item-value="_id"
-                  variant="outlined"
-                  density="compact"
-                  clearable
-                  placeholder="Chọn đối tượng dữ liệu cụ thể..."
-                  prepend-inner-icon="ri-links-line"
-                />
+              <!-- CỘT 2: GIỜ BẮT ĐẦU & KẾT THÚC (ĐỂ DỌC) -->
+              <VCol cols="12" sm="6" md="3" class="py-1">
+                <div class="column-panel pa-3 rounded-lg border bg-surface h-100 d-flex flex-column justify-space-between">
+                  <div>
+                    <label class="form-field-label mb-2 d-flex align-center gap-1">
+                      <VIcon icon="ri-time-line" size="16" color="primary" />
+                      2. Khung Giờ Họp <span class="text-error">*</span>
+                    </label>
+
+                    <!-- Giờ bắt đầu -->
+                    <div class="mb-3">
+                      <label class="form-field-label">Giờ bắt đầu <span class="text-error">*</span></label>
+                      <VCombobox
+                        v-model="eventForm.startTime"
+                        :items="timeOptions"
+                        placeholder="09:00"
+                        variant="outlined"
+                        density="compact"
+                        prepend-inner-icon="ri-time-line"
+                        hide-details="auto"
+                      />
+                    </div>
+
+                    <!-- Giờ kết thúc -->
+                    <div class="mb-3">
+                      <label class="form-field-label">Giờ kết thúc <span class="text-error">*</span></label>
+                      <VCombobox
+                        v-model="eventForm.endTime"
+                        :items="timeOptions"
+                        placeholder="10:00"
+                        variant="outlined"
+                        density="compact"
+                        prepend-inner-icon="ri-time-line"
+                        hide-details="auto"
+                      />
+                    </div>
+                  </div>
+
+                  <!-- Phím chọn nhanh thời lượng -->
+                  <div class="pt-2 border-t">
+                    <span class="text-caption text-medium-emphasis d-block mb-1.5 font-weight-medium" style="font-size: 11px;">
+                      Thời lượng nhanh:
+                    </span>
+                    <div class="d-flex flex-wrap gap-1">
+                      <VChip size="x-small" variant="tonal" color="primary" class="cursor-pointer" @click="setDuration(0.5)">30 phút</VChip>
+                      <VChip size="x-small" variant="tonal" color="primary" class="cursor-pointer" @click="setDuration(1)">1 giờ</VChip>
+                      <VChip size="x-small" variant="tonal" color="primary" class="cursor-pointer" @click="setDuration(1.5)">1.5 giờ</VChip>
+                      <VChip size="x-small" variant="tonal" color="primary" class="cursor-pointer" @click="setDuration(2)">2 giờ</VChip>
+                    </div>
+                  </div>
+                </div>
               </VCol>
 
-              <!-- Ngày & giờ bắt đầu -->
-              <VCol cols="12" md="7">
-                <VTextField
-                  v-model="eventForm.startDate"
-                  type="date"
-                  label="Ngày bắt đầu"
-                  variant="outlined"
-                  density="compact"
-                />
-              </VCol>
-              <VCol cols="12" md="5">
-                <VTextField
-                  v-model="eventForm.startTime"
-                  type="time"
-                  label="Giờ bắt đầu"
-                  variant="outlined"
-                  density="compact"
-                  :disabled="eventForm.isAllDay"
-                />
-              </VCol>
+              <!-- CỘT 3: THÔNG TIN (ĐỊA ĐIỂM, LINK, NGƯỜI) -->
+              <VCol cols="12" sm="6" md="5" class="py-1">
+                <div class="column-panel pa-3 rounded-lg border bg-surface h-100 d-flex flex-column gap-2.5">
+                  <label class="form-field-label mb-0 d-flex align-center gap-1">
+                    <VIcon icon="ri-information-line" size="16" color="primary" />
+                    3. Thông Tin Phòng Họp
+                  </label>
 
-              <!-- Ngày & giờ kết thúc -->
-              <VCol cols="12" md="7">
-                <VTextField
-                  v-model="eventForm.endDate"
-                  type="date"
-                  label="Ngày kết thúc"
-                  variant="outlined"
-                  density="compact"
-                />
-              </VCol>
-              <VCol cols="12" md="5">
-                <VTextField
-                  v-model="eventForm.endTime"
-                  type="time"
-                  label="Giờ kết thúc"
-                  variant="outlined"
-                  density="compact"
-                  :disabled="eventForm.isAllDay"
-                />
-              </VCol>
+                  <!-- Địa điểm -->
+                  <div>
+                    <label class="form-field-label">Địa điểm / Phòng họp</label>
+                    <VTextField
+                      v-model="eventForm.location"
+                      placeholder="Ví dụ: Phòng họp Tầng 2, Phòng VIP..."
+                      prepend-inner-icon="ri-map-pin-line"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                    />
+                  </div>
 
-              <!-- Sự kiện cả ngày switch -->
-              <VCol cols="12">
-                <VSwitch
-                  v-model="eventForm.isAllDay"
-                  label="Sự kiện diễn ra cả ngày"
-                  color="primary"
-                  density="compact"
-                  hide-details
-                />
-              </VCol>
+                  <!-- Link họp online -->
+                  <div>
+                    <label class="form-field-label">Link họp online</label>
+                    <VTextField
+                      v-model="eventForm.meetingUrl"
+                      placeholder="https://meet.google.com/... hoặc Zoom"
+                      prepend-inner-icon="ri-video-chat-line"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                    />
+                  </div>
 
-              <!-- Địa điểm -->
-              <VCol cols="12" md="6">
-                <VTextField
-                  v-model="eventForm.location"
-                  label="Địa điểm / Phòng họp"
-                  placeholder="Ví dụ: Phòng họp Tầng 2"
-                  prepend-inner-icon="ri-map-pin-line"
-                  variant="outlined"
-                  density="compact"
-                />
-              </VCol>
-
-              <!-- Đường link họp online -->
-              <VCol cols="12" md="6">
-                <VTextField
-                  v-model="eventForm.meetingUrl"
-                  label="Link họp Google Meet / Zoom"
-                  placeholder="https://meet.google.com/..."
-                  prepend-inner-icon="ri-video-chat-line"
-                  variant="outlined"
-                  density="compact"
-                />
-              </VCol>
-
-              <!-- Người tham dự (Attendees nạp từ collection users) -->
-              <VCol cols="12">
-                <VSelect
-                  v-model="eventForm.attendees"
-                  label="Mời nhân sự tham gia (Attendees)"
-                  :items="calendarStore.attendeesList"
-                  item-title="fullName"
-                  item-value="_id"
-                  multiple
-                  chips
-                  closable-chips
-                  variant="outlined"
-                  density="compact"
-                  prepend-inner-icon="ri-group-line"
-                >
-                  <template #item="{ item, props }">
-                    <VListItem v-bind="props" :subtitle="item.raw.email">
-                      <template #prepend>
-                        <VAvatar size="24" color="primary" variant="tonal" class="mr-2">
-                          <span class="text-caption font-weight-bold">{{ item.raw.fullName.charAt(0) }}</span>
-                        </VAvatar>
+                  <!-- Người tham dự (Attendees) -->
+                  <div>
+                    <label class="form-field-label">Người tham gia</label>
+                    <VSelect
+                      v-model="eventForm.attendees"
+                      :items="calendarStore.attendeesList"
+                      item-title="fullName"
+                      item-value="_id"
+                      multiple
+                      chips
+                      closable-chips
+                      variant="outlined"
+                      density="compact"
+                      prepend-inner-icon="ri-group-line"
+                      placeholder="Chọn nhân sự tham gia..."
+                      hide-details="auto"
+                    >
+                      <template #item="{ item, props }">
+                        <VListItem v-bind="props" :subtitle="item.raw.email">
+                          <template #prepend>
+                            <VAvatar size="24" color="primary" variant="tonal" class="mr-2">
+                              <span class="text-caption font-weight-bold">{{ item.raw.fullName.charAt(0) }}</span>
+                            </VAvatar>
+                          </template>
+                        </VListItem>
                       </template>
-                    </VListItem>
-                  </template>
-                </VSelect>
-              </VCol>
+                    </VSelect>
+                  </div>
 
-              <!-- Mô tả / Ghi chú -->
-              <VCol cols="12">
-                <VTextarea
-                  v-model="eventForm.description"
-                  label="Mô tả & Nội dung cuộc họp"
-                  placeholder="Ghi chú chi tiết về sự kiện..."
-                  rows="2"
-                  variant="outlined"
-                  density="compact"
-                />
+                  <!-- Ghi chú / Mô tả -->
+                  <div>
+                    <label class="form-field-label">Nội dung / Ghi chú</label>
+                    <VTextarea
+                      v-model="eventForm.description"
+                      placeholder="Nội dung tóm tắt cuộc họp..."
+                      rows="2"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                    />
+                  </div>
+                </div>
               </VCol>
             </VRow>
           </VForm>
@@ -1442,5 +1690,77 @@ async function confirmDeleteEvent() {
 }
 .gap-3 {
   gap: 12px;
+}
+
+/* ==================== CALENDAR VIEW TOGGLE BUTTONS ==================== */
+.calendar-view-toggle {
+  display: inline-flex !important;
+  flex-shrink: 0 !important;
+  border-radius: 6px !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(var(--v-theme-primary), 0.35) !important;
+}
+
+.calendar-view-toggle .view-btn,
+.calendar-view-toggle :deep(.v-btn) {
+  min-width: 68px !important;
+  height: 32px !important;
+  padding: 0 8px !important;
+  font-size: 0.8125rem !important;
+  font-weight: 500 !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.calendar-view-toggle :deep(.v-btn__content) {
+  white-space: nowrap !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+
+/* ==================== FORM LABELS & PICKUP CALENDAR ==================== */
+.form-field-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.85);
+  margin-bottom: 5px;
+  display: block;
+}
+
+.time-block {
+  background-color: rgba(var(--v-theme-on-surface), 0.02);
+  border-color: rgba(var(--v-theme-on-surface), 0.1) !important;
+}
+
+.picker-calendar-card {
+  user-select: none;
+}
+
+.form-mini-calendar {
+  user-select: none;
+}
+
+.column-panel {
+  background-color: rgba(var(--v-theme-on-surface), 0.02);
+  border-color: rgba(var(--v-theme-on-surface), 0.1) !important;
+}
+
+.mini-day-cell.is-selected {
+  background-color: rgb(var(--v-theme-primary)) !important;
+  color: #ffffff !important;
+  font-weight: bold;
+}
+
+.mini-day-cell.is-past {
+  opacity: 0.35;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.mini-day-cell.is-past:hover {
+  background-color: rgba(var(--v-theme-error), 0.08) !important;
+  color: rgb(var(--v-theme-error)) !important;
 }
 </style>
