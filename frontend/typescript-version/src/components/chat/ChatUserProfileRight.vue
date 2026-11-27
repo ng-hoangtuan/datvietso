@@ -158,8 +158,10 @@ const isAdmin = computed(() => store.activeRoom.myRole === 'admin')
 const canManageMembers = computed(() => isOwner.value || isAdmin.value)
 
 // Quyền Quản trị viên hệ thống (có quyền gán/gỡ nhãn phòng ban cho bất kỳ ai)
-const isSystemAdmin = computed(() =>
-  ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(store.currentUser.role || ''))
+const isSystemAdmin = computed(() => {
+  const r = (store.currentUser.role || '').toUpperCase()
+  return ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'IT_LEAD', 'LEAD', 'MANAGER'].includes(r)
+})
 
 // Dialog Gán nhãn phòng ban cho nhân sự (Docs/chat.md mục 3.2 & 3.3)
 const isTagDialogOpen = ref(false)
@@ -167,24 +169,85 @@ const selectedTagUser = ref<any>(null)
 const editingUserTags = ref<string[]>([])
 const savingTags = ref(false)
 
+const showNewTagForm = ref(false)
+const newTagCode = ref('')
+const newTagName = ref('')
+const newTagColor = ref('#7367F0')
+const isCreatingTag = ref(false)
+
+const tagPresets = [
+  { label: 'Tím', color: '#7367F0' },
+  { label: 'Xanh dương', color: '#00CFE8' },
+  { label: 'Xanh lá', color: '#28C76F' },
+  { label: 'Cam', color: '#FF9F43' },
+  { label: 'Đỏ', color: '#EA5455' },
+]
+
+const handleCreateNewTag = async () => {
+  if (!newTagCode.value.trim() || !newTagName.value.trim()) return
+  isCreatingTag.value = true
+  try {
+    const created = await store.createDepartmentTag({
+      code: newTagCode.value.trim().toUpperCase(),
+      name: newTagName.value.trim(),
+      color: newTagColor.value,
+    })
+    const cleanCode = (created?.code || newTagCode.value).trim().toUpperCase()
+    if (!editingUserTags.value.includes(cleanCode)) {
+      editingUserTags.value.push(cleanCode)
+    }
+    newTagCode.value = ''
+    newTagName.value = ''
+    showNewTagForm.value = false
+  }
+  catch (err: any) {
+    store.lastError = err.message || 'Không tạo được nhãn mới'
+  }
+  finally {
+    isCreatingTag.value = false
+  }
+}
+
 const openTagDialog = (member: any) => {
   selectedTagUser.value = member
+  showNewTagForm.value = false
+  newTagCode.value = ''
+  newTagName.value = ''
   const contact = store.contactList.find(c => String(c.userId) === String(member.userId))
-  editingUserTags.value = contact?.tags ? [...contact.tags] : (member.tags ? [...member.tags] : [])
+  const currentTags = contact?.tags?.length
+    ? [...contact.tags]
+    : (member.tags?.length ? [...member.tags] : (String(member.userId) === String(store.currentUser.userId) ? [...(store.currentUser.tags || [])] : []))
+  editingUserTags.value = currentTags
   isTagDialogOpen.value = true
 }
 
 const saveUserTags = async () => {
   if (!selectedTagUser.value) return
   savingTags.value = true
-  await run(() => store.updateUserTags(selectedTagUser.value.userId, editingUserTags.value))
+  const targetUid = String(selectedTagUser.value.userId)
+  const newTags = [...editingUserTags.value]
+  await run(() => store.updateUserTags(targetUid, newTags))
+
+  // Cập nhật ngay tức thì vào bộ nhớ local để giao diện phản ánh không cần chờ reload
+  const contact = store.contactList.find(c => String(c.userId) === targetUid)
+  if (contact) contact.tags = newTags
+  const mem = store.activeRoom?.members?.find(m => String(m.userId) === targetUid)
+  if (mem) mem.tags = newTags
+  if (targetUid === String(store.currentUser.userId)) {
+    store.currentUser.tags = newTags
+  }
+
   savingTags.value = false
   isTagDialogOpen.value = false
 }
 
 const memberTags = (userId: string) => {
   const contact = store.contactList.find(c => String(c.userId) === String(userId))
-  return contact?.tags || []
+  if (contact?.tags?.length) return contact.tags
+  const member = store.activeRoom?.members?.find(m => String(m.userId) === String(userId))
+  if (member?.tags?.length) return member.tags
+  if (String(userId) === String(store.currentUser.userId)) return store.currentUser.tags || []
+  return []
 }
 
 const tagColor = (code?: string | null) => {
@@ -768,9 +831,62 @@ const openUrl = (url?: string) => {
           <v-btn icon="ri-close-line" variant="text" size="small" @click="isTagDialogOpen = false" />
         </v-card-title>
         <v-card-text class="pa-4">
-          <div class="text-caption text-medium-emphasis mb-3">
-            Chọn các nhãn phòng ban (quan hệ N-N) áp dụng cho nhân sự này. Hệ thống sẽ tự động đồng bộ và cấp/thu hồi quyền truy cập kênh phòng ban Real-time.
+          <div class="d-flex align-center justify-space-between mb-2">
+            <div class="text-caption text-medium-emphasis">
+              Chọn các nhãn phòng ban (quan hệ N-N) áp dụng cho nhân sự này.
+            </div>
+            <v-btn
+              v-if="isSystemAdmin && !showNewTagForm"
+              size="x-small"
+              variant="tonal"
+              color="primary"
+              prepend-icon="ri-add-line"
+              @click="showNewTagForm = true"
+            >
+              Tạo nhãn mới
+            </v-btn>
           </div>
+
+          <!-- Form tạo nhanh nhãn mới (Admin) -->
+          <v-card v-if="showNewTagForm" variant="outlined" class="pa-3 mb-3 bg-surface-variant rounded">
+            <div class="text-caption font-weight-bold mb-2">Tạo nhãn phòng ban mới</div>
+            <div class="d-flex gap-2 mb-2">
+              <v-text-field
+                v-model="newTagCode"
+                label="Mã nhãn (VD: IT, MKT)"
+                density="compact"
+                variant="outlined"
+                hide-details
+              />
+              <v-text-field
+                v-model="newTagName"
+                label="Tên phòng ban"
+                density="compact"
+                variant="outlined"
+                hide-details
+              />
+            </div>
+            <div class="d-flex align-center justify-space-between">
+              <div class="d-flex align-center gap-1">
+                <span
+                  v-for="p in tagPresets"
+                  :key="p.color"
+                  class="cursor-pointer rounded-circle"
+                  :style="{
+                    width: '18px',
+                    height: '18px',
+                    backgroundColor: p.color,
+                    border: newTagColor === p.color ? '2px solid black' : '1px solid #ccc'
+                  }"
+                  @click="newTagColor = p.color"
+                />
+              </div>
+              <div class="d-flex gap-1">
+                <v-btn size="x-small" variant="text" @click="showNewTagForm = false">Hủy</v-btn>
+                <v-btn size="x-small" color="primary" :loading="isCreatingTag" @click="handleCreateNewTag">Lưu nhãn</v-btn>
+              </div>
+            </div>
+          </v-card>
 
           <div class="d-flex flex-column gap-2">
             <v-checkbox

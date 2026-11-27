@@ -375,6 +375,17 @@ export const useChatStore = defineStore('chat', () => {
     if (Array.isArray(data)) departmentTags.value = data
   }
 
+  // Tạo nhãn phòng ban mới (Admin)
+  const createDepartmentTag = async (tagData: { code: string; name: string; color?: string; description?: string }) => {
+    const res = await request(`${API_CHAT}/tags`, jsonInit('POST', {
+      ...tagData,
+      requesterUserId: currentUser.value.userId,
+    }))
+    if (!res) throw new Error(lastError.value || 'Không tạo được nhãn phòng ban')
+    await fetchDepartmentTags()
+    return res
+  }
+
   // Admin cập nhật nhãn phòng ban cho người dùng
   const updateUserTags = async (userId: string, tags: string[]) => {
     const res = await request(`${API_CHAT}/users/${userId}/tags`, jsonInit('PUT', {
@@ -1079,7 +1090,12 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // Tạo nhóm mới (Task 1.3: tối thiểu 3 thành viên)
-  const createGroup = async (name: string, avatar: string, selectedMembers: ChatUser[]) => {
+  const createGroup = async (
+    name: string,
+    avatar: string,
+    selectedMembers: ChatUser[],
+    options?: { channelType?: 'group' | 'department' | 'general'; departmentTag?: string | null },
+  ) => {
     const fullMembers = [
       { ...currentUser.value, role: 'owner' as GroupRole },
       ...selectedMembers
@@ -1094,6 +1110,8 @@ export const useChatStore = defineStore('chat', () => {
       avatar: avatar || 'https://api.dicebear.com/7.x/identicon/svg?seed=DatVietSo',
       members: fullMembers,
       createdBy: currentUser.value,
+      channelType: options?.channelType || 'group',
+      departmentTag: options?.departmentTag || null,
     }))
     if (!data) throw new Error(lastError.value || 'Không tạo được nhóm')
 
@@ -1290,6 +1308,7 @@ export const useChatStore = defineStore('chat', () => {
     departmentTags,
     selectedCategory,
     fetchDepartmentTags,
+    createDepartmentTag,
     updateUserTags,
     updateConversationSettings,
     createCustomerSupportChannel,

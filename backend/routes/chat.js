@@ -195,14 +195,18 @@ module.exports = function (db, io) {
                     ],
                 };
             } else if (isIT) {
-                // User có role IT chỉ xem được nhóm chat có tag là IT (hoặc TECH), không xem kênh Chăm sóc khách hàng
+                // User có role IT xem được các kênh phòng ban có tag thuộc tags của họ (hoặc IT/TECH) hoặc kênh họ là thành viên
+                const itTags = [...new Set([...userTags, 'IT', 'TECH', 'it', 'tech'])];
                 filterQuery = {
                     'members.userId': uid,
                     $or: [
                         { channelType: 'general' },
                         {
                             channelType: 'department',
-                            departmentTag: { $in: ['IT', 'TECH', 'it', 'tech'] },
+                            $or: [
+                                { departmentTag: { $in: itTags } },
+                                { 'members.userId': uid },
+                            ],
                         },
                         { channelType: 'group' },
                         {
@@ -221,7 +225,10 @@ module.exports = function (db, io) {
                         { channelType: 'general' },
                         {
                             channelType: 'department',
-                            departmentTag: { $in: userTags },
+                            $or: [
+                                { departmentTag: { $in: userTags } },
+                                { 'members.userId': uid },
+                            ],
                         },
                         { channelType: 'customer_support' },
                         { channelType: 'group' },
@@ -240,6 +247,20 @@ module.exports = function (db, io) {
                 .find(filterQuery)
                 .sort({ updatedAt: -1 })
                 .toArray();
+
+            // Populate tags cho members
+            const allMemberUids = new Set();
+            for (const doc of docs) {
+                for (const m of doc.members || []) {
+                    if (m.userId) allMemberUids.add(m.userId);
+                }
+            }
+            const memberOids = [...allMemberUids].filter(id => ObjectId.isValid(id)).map(id => new ObjectId(id));
+            const memberUsers = await users.find({ _id: { $in: memberOids } }, { projection: { tags: 1 } }).toArray();
+            const userTagMap = {};
+            for (const u of memberUsers) {
+                userTagMap[String(u._id)] = u.tags || [];
+            }
 
             // Badge chưa đọc / có người nhắc tên (Task 1.2 + 4.1): một aggregate cho
             // toàn bộ phòng, thay vì N câu đếm.
@@ -291,6 +312,7 @@ module.exports = function (db, io) {
                         name: m.userName,
                         avatar: m.avatar,
                         role: m.role,
+                        tags: userTagMap[m.userId] || [],
                         joinedAt: m.joinedAt || null,
                     })),
                     lastMessage: lm
@@ -396,7 +418,7 @@ module.exports = function (db, io) {
     // 3. POST /api/chat/groups — khởi tạo nhóm chat (tối thiểu 3 thành viên)
     // -----------------------------------------------------------------------
     router.post('/groups', async (req, res) => {
-        const { name, avatar, members, createdBy } = req.body;
+        const { name, avatar, members, createdBy, channelType, departmentTag } = req.body;
 
         // Ràng buộc tối thiểu 3 thành viên theo Task 1.3
         if (!members || members.length < 3) {
@@ -443,12 +465,69 @@ module.exports = function (db, io) {
                 lastReadAt: String(m.userId) === ownerId ? now : null,
             }));
 
+            const finalChannelType = ['general', 'department', 'group'].includes(channelType)
+                ? channelType
+                : 'group';
+            const finalDeptTag = finalChannelType === 'department' && departmentTag
+                ? String(departmentTag).trim().toUpperCase()
+                : null;
+
+            // Nếu tạo kênh phòng ban có tag, đảm bảo người tạo có tag đó trong profile
+            if (finalDeptTag && ownerId && ObjectId.isValid(ownerId)) {
+                await users.updateOne(
+                    { _id: new ObjectId(ownerId) },
+                    { $addToSet: { tags: finalDeptTag } }
+                );
+            }
+
+            // Tự động thêm toàn bộ nhân viên có nhãn tương ứng vào kênh phòng ban
+            if (finalDeptTag) {
+                const taggedUsers = await users.find({ tags: finalDeptTag }).toArray();
+                for (const tu of taggedUsers) {
+                    const tuId = String(tu._id);
+                    if (!memberDocs.some((m) => m.userId === tuId)) {
+                        memberDocs.push({
+                            userId: tuId,
+                            userName: tu.fullName,
+                            avatar: tu.avatar || null,
+                            role: 'member',
+                            joinedAt: now,
+                            lastReadAt: null,
+                        });
+                    }
+                }
+            }
+
+            // Nếu là kênh toàn công ty, tự động thêm toàn bộ nhân viên nội bộ
+            if (finalChannelType === 'general') {
+                const allInternal = await users.find({
+                    userType: { $ne: 'CUSTOMER' },
+                    role: { $ne: 'CUSTOMER' },
+                }).toArray();
+                for (const iu of allInternal) {
+                    const iuId = String(iu._id);
+                    if (!memberDocs.some((m) => m.userId === iuId)) {
+                        memberDocs.push({
+                            userId: iuId,
+                            userName: iu.fullName,
+                            avatar: iu.avatar || null,
+                            role: 'member',
+                            joinedAt: now,
+                            lastReadAt: null,
+                        });
+                    }
+                }
+            }
+
             // Hai collection nên dùng transaction cho nguyên tử (cần replica set)
             await session.withTransaction(async () => {
                 await conversations.insertOne(
                     {
                         _id: conversationId,
                         type: 'group',
+                        channelType: finalChannelType,
+                        departmentTag: finalDeptTag,
+                        historyPolicy: 'ALL',
                         name: name.trim(),
                         avatar: avatar || 'https://cdn.vuetifyjs.com/images/logos/vuetify-logo-300.png',
                         pinnedBy: [],
@@ -1229,7 +1308,8 @@ module.exports = function (db, io) {
 
             if (requesterUserId && ObjectId.isValid(requesterUserId)) {
                 const reqUser = await users.findOne({ _id: new ObjectId(requesterUserId) });
-                if (reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(reqUser.role)) {
+                const canManageTag = await checkUserPermission(db, requesterUserId, 'chat.manage_tag');
+                if (!canManageTag && reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'IT_LEAD', 'LEAD', 'MANAGER'].includes(reqUser.role)) {
                     return res.status(403).json({ error: 'Chỉ Quản trị viên mới có quyền tạo nhãn phòng ban!' });
                 }
             }
@@ -1277,7 +1357,7 @@ module.exports = function (db, io) {
             if (requesterUserId && ObjectId.isValid(requesterUserId)) {
                 const reqUser = await users.findOne({ _id: new ObjectId(requesterUserId) });
                 const canManageTag = await checkUserPermission(db, requesterUserId, 'chat.manage_tag');
-                if (!canManageTag && reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(reqUser.role)) {
+                if (!canManageTag && reqUser && !['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'IT_LEAD', 'LEAD', 'MANAGER'].includes(reqUser.role)) {
                     return res.status(403).json({ error: 'Bạn không có quyền quản lý Tag phòng ban (chat.manage_tag)!' });
                 }
             }
@@ -1302,7 +1382,7 @@ module.exports = function (db, io) {
             const deptChannels = await conversations.find({ channelType: 'department' }).toArray();
 
             for (const channel of deptChannels) {
-                const tag = channel.departmentTag;
+                const tag = channel.departmentTag ? String(channel.departmentTag).trim().toUpperCase() : null;
                 if (!tag) continue;
 
                 const hasTag = cleanTags.includes(tag);

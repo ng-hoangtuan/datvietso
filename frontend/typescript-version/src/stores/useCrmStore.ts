@@ -87,32 +87,85 @@ export interface KanbanCard {
 
 export interface CrmDeal {
   _id?: string
+  code?: string
   customerId: string
   customerName?: string
   customerCode?: string
+  leadId?: string
   dealName: string
   dealValue: number
   currency: string
   pipelineStage: 'DISCOVERY' | 'PROPOSAL' | 'NEGOTIATION' | 'WON' | 'LOST'
   probability: number
   expectedCloseDate?: string
+  actualCloseDate?: string
   assignedTo?: string
+  lostReason?: string
+  stageEnteredAt?: string
+  rottingDays?: number
+  daysInStage?: number
+  isRotting?: boolean
   note?: string
   createdAt?: string
   updatedAt?: string
 }
 
+export interface CrmLead {
+  _id?: string
+  code?: string
+  fullName: string
+  company?: string
+  email?: string
+  phone?: string
+  jobTitle?: string
+  source: 'WEBSITE' | 'FACEBOOK' | 'GOOGLE_ADS' | 'REFERRAL' | 'EVENT' | 'COLD_CALL' | 'OTHER'
+  estimatedBudget?: number
+  status: 'NEW' | 'CONTACTED' | 'QUALIFIED' | 'DISQUALIFIED' | 'LOST' | 'CONVERTED'
+  disqualifiedReason?: string
+  assignedTo?: string
+  assignedUser?: {
+    _id?: string
+    fullName: string
+    email?: string
+    avatar?: string
+  }
+  isConverted?: boolean
+  convertedAt?: string
+  convertedCustomerId?: string
+  convertedContactId?: string
+  convertedDealId?: string
+  convertedCustomer?: {
+    companyName: string
+    code: string
+  }
+  note?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface CrmLeadsStats {
+  total: number
+  new: number
+  contacted: number
+  qualified: number
+  disqualified: number
+  converted: number
+}
+
 export interface CrmActivity {
   _id?: string
-  customerId: string
+  customerId?: string
   dealId?: string
+  leadId?: string
   activityType: 'CALL' | 'MEETING' | 'EMAIL' | 'NOTE' | 'TASK'
   title: string
   description?: string
   scheduledAt?: string
+  dueDate?: string
   completedAt?: string
   performedBy?: string
-  status: 'PENDING' | 'COMPLETED' | 'CANCELLED'
+  status: 'PENDING' | 'COMPLETED' | 'CANCELLED' | 'TODO' | 'IN_PROGRESS'
+  outcome?: string
   createdAt?: string
   updatedAt?: string
 }
@@ -124,9 +177,14 @@ export interface CrmStats {
   totalDeals: number
   totalDealValue: number
   wonDealValue: number
+  expectedPipelineValue?: number
   totalTasks: number
   openTasks: number
   doneTasks: number
+  totalLeads?: number
+  newLeads?: number
+  qualifiedLeads?: number
+  convertedLeads?: number
 }
 
 export interface StaffItem {
@@ -160,11 +218,22 @@ export const useCrmStore = defineStore('crm', () => {
   const kanbanCards = ref<KanbanCard[]>([])
   const kanbanTags = ref<{ _id: string; name: string; color: string }[]>([])
   const isKanbanLoading = ref<boolean>(false)
+  const kanbanScope = ref<'all' | 'me'>('all')
+  const canViewAllKanban = ref<boolean>(true)
 
   // Deals & Activities state
   const deals = ref<CrmDeal[]>([])
   const activities = ref<CrmActivity[]>([])
   const staffList = ref<StaffItem[]>([])
+
+  // Leads state (Docs/crm.md)
+  const leads = ref<CrmLead[]>([])
+  const leadsStats = ref<CrmLeadsStats>({ total: 0, new: 0, contacted: 0, qualified: 0, disqualified: 0, converted: 0 })
+  const isLeadLoading = ref<boolean>(false)
+  const leadFilterStatus = ref<string>('ALL')
+  const leadFilterSource = ref<string>('ALL')
+  const leadSearchQuery = ref<string>('')
+  const dealViewMode = ref<'kanban' | 'table'>('kanban')
 
   // UI state
   const searchQuery = ref<string>('')
@@ -188,6 +257,19 @@ export const useCrmStore = defineStore('crm', () => {
       customers.value.unshift(cust)
     } else {
       customers.value.push(cust)
+    }
+  }
+
+  const upsertLead = (lead: CrmLead, prepend = true) => {
+    if (!lead || !lead._id) return
+    const id = String(lead._id)
+    const idx = leads.value.findIndex(l => String(l._id) === id)
+    if (idx !== -1) {
+      leads.value[idx] = { ...leads.value[idx], ...lead }
+    } else if (prepend) {
+      leads.value.unshift(lead)
+    } else {
+      leads.value.push(lead)
     }
   }
 
@@ -350,16 +432,23 @@ export const useCrmStore = defineStore('crm', () => {
     }
   }
 
-  // 7. Lấy Kanban board & cards
-  const fetchKanban = async (customerId?: string) => {
+  // 7. Lấy Kanban board & cards (Hỗ trợ phân quyền xem Tất cả hoặc Cá nhân)
+  const fetchKanban = async (customerId?: string, scope?: 'all' | 'me') => {
     isKanbanLoading.value = true
     try {
+      if (scope) kanbanScope.value = scope
       const query = new URLSearchParams()
       if (customerId && customerId !== 'ALL') query.append('customerId', customerId)
+      if (kanbanScope.value) query.append('scope', kanbanScope.value)
+
       const res = await fetch(`${API_BASE}/api/crm/kanban?${query.toString()}`, { headers: getHeaders() })
       if (res.ok) {
         const data = await res.json()
         kanbanColumns.value = data.columns || []
+        canViewAllKanban.value = data.canViewAll !== false
+        if (!canViewAllKanban.value) {
+          kanbanScope.value = 'me'
+        }
         const rawCards: KanbanCard[] = data.cards || []
         const map = new Map<string, KanbanCard>()
         for (const c of rawCards) {
@@ -536,11 +625,179 @@ export const useCrmStore = defineStore('crm', () => {
     }
   }
 
-  // 13. Activities
-  const fetchActivities = async (customerId?: string) => {
+  // Cập nhật Stage của Deal theo quy tắc Stage Gate (Docs/crm.md 4.2 & 5.1)
+  const updateDealStage = async (id: string, stage: string, lostReason?: string, note?: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/deals/${id}/stage`, {
+        method: 'PUT',
+        headers: getHeaders(),
+        body: JSON.stringify({ stage, lostReason, note }),
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi cập nhật giai đoạn Deal')
+      }
+      const updated = await res.json()
+      const idx = deals.value.findIndex(d => String(d._id) === String(id))
+      if (idx !== -1) deals.value[idx] = updated
+      await fetchStats()
+      if (stage === 'WON') {
+        await fetchCustomers()
+      }
+      return updated
+    } catch (err) {
+      console.error('[CRM] updateDealStage error:', err)
+      throw err
+    }
+  }
+
+  // 13. Leads (Khách hàng tiềm năng - Docs/crm.md 3.1 & 4.1)
+  const fetchLeads = async (params: { status?: string; search?: string; source?: string } = {}) => {
+    isLeadLoading.value = true
+    try {
+      const q = new URLSearchParams()
+      const st = params.status ?? leadFilterStatus.value
+      const s = params.search ?? leadSearchQuery.value
+      const src = params.source ?? leadFilterSource.value
+
+      if (st && st !== 'ALL') q.append('status', st)
+      if (s) q.append('search', s)
+      if (src && src !== 'ALL') q.append('source', src)
+
+      const res = await fetch(`${API_BASE}/api/crm/leads?${q.toString()}`, { headers: getHeaders() })
+      if (res.ok) {
+        const json = await res.json()
+        leads.value = json.leads || []
+        if (json.stats) leadsStats.value = json.stats
+      }
+    } catch (err) {
+      console.error('[CRM] fetchLeads error:', err)
+    } finally {
+      isLeadLoading.value = false
+    }
+  }
+
+  const createLead = async (payload: Partial<CrmLead>) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/leads`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi tạo khách hàng tiềm năng')
+      }
+      const created = await res.json()
+      upsertLead(created, true)
+      await fetchStats()
+      await fetchLeads()
+      return created
+    } catch (err) {
+      console.error('[CRM] createLead error:', err)
+      throw err
+    }
+  }
+
+  const updateLead = async (id: string, payload: Partial<CrmLead>) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/leads/${id}`, {
+        method: 'PUT',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi cập nhật khách hàng tiềm năng')
+      }
+      const updated = await res.json()
+      upsertLead(updated, false)
+      await fetchStats()
+      return updated
+    } catch (err) {
+      console.error('[CRM] updateLead error:', err)
+      throw err
+    }
+  }
+
+  const disqualifyLead = async (id: string, disqualifiedReason: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/leads/${id}/disqualify`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ disqualifiedReason }),
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi đánh dấu Lead không đạt')
+      }
+      const updated = await res.json()
+      upsertLead(updated, false)
+      await fetchStats()
+      await fetchLeads()
+      return updated
+    } catch (err) {
+      console.error('[CRM] disqualifyLead error:', err)
+      throw err
+    }
+  }
+
+  const convertLead = async (id: string, payload: {
+    customerId?: string
+    customerName?: string
+    dealName?: string
+    dealValue?: number
+    expectedCloseDate?: string
+  } = {}) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/leads/${id}/convert`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi chuyển đổi Lead')
+      }
+      const data = await res.json()
+      if (data.lead) upsertLead(data.lead, false)
+      if (data.customer) upsertCustomer(data.customer, true)
+      if (data.deal) upsertDeal(data.deal, true)
+      await fetchStats()
+      await fetchLeads()
+      await fetchCustomers()
+      await fetchDeals()
+      return data
+    } catch (err) {
+      console.error('[CRM] convertLead error:', err)
+      throw err
+    }
+  }
+
+  const deleteLead = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/leads/${id}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      })
+      if (!res.ok) throw new Error('Lỗi xóa Lead')
+      leads.value = leads.value.filter(l => String(l._id) !== String(id))
+      await fetchStats()
+      await fetchLeads()
+      return true
+    } catch (err) {
+      console.error('[CRM] deleteLead error:', err)
+      throw err
+    }
+  }
+
+  // 14. Activities
+  const fetchActivities = async (customerId?: string, dealId?: string, leadId?: string) => {
     try {
       const q = new URLSearchParams()
       if (customerId && customerId !== 'ALL') q.append('customerId', customerId)
+      if (dealId && dealId !== 'ALL') q.append('dealId', dealId)
+      if (leadId && leadId !== 'ALL') q.append('leadId', leadId)
       const res = await fetch(`${API_BASE}/api/crm/activities?${q.toString()}`, { headers: getHeaders() })
       if (res.ok) {
         activities.value = await res.json()
@@ -557,12 +814,33 @@ export const useCrmStore = defineStore('crm', () => {
         headers: getHeaders(),
         body: JSON.stringify(payload),
       })
-      if (!res.ok) throw new Error('Lỗi ghi nhật ký')
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || 'Lỗi ghi nhật ký')
+      }
       const created = await res.json()
       activities.value.unshift(created)
       return created
     } catch (err) {
       console.error('[CRM] createActivity error:', err)
+      throw err
+    }
+  }
+
+  const completeActivity = async (id: string, outcome?: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/crm/activities/${id}/complete`, {
+        method: 'PUT',
+        headers: getHeaders(),
+        body: JSON.stringify({ outcome }),
+      })
+      if (!res.ok) throw new Error('Lỗi cập nhật hoàn thành activity')
+      const updated = await res.json()
+      const idx = activities.value.findIndex(a => String(a._id) === String(id))
+      if (idx !== -1) activities.value[idx] = updated
+      return updated
+    } catch (err) {
+      console.error('[CRM] completeActivity error:', err)
       throw err
     }
   }
@@ -666,6 +944,49 @@ export const useCrmStore = defineStore('crm', () => {
         kanbanCards.value = kanbanCards.value.filter(c => String(c._id) !== String(id))
         fetchStats()
       })
+
+      // Socket listeners cho Leads & Deals (Docs/crm.md)
+      socket.on('crm:lead_created', (newLead: CrmLead) => {
+        upsertLead(newLead, true)
+        fetchStats()
+      })
+
+      socket.on('crm:lead_updated', (updated: CrmLead) => {
+        upsertLead(updated, false)
+        fetchStats()
+      })
+
+      socket.on('crm:lead_deleted', ({ id }: { id: string }) => {
+        leads.value = leads.value.filter(l => String(l._id) !== String(id))
+        fetchStats()
+      })
+
+      socket.on('crm:lead_converted', (data: { lead: CrmLead; customer: Customer; deal: CrmDeal }) => {
+        if (data.lead) upsertLead(data.lead, false)
+        if (data.customer) upsertCustomer(data.customer, true)
+        if (data.deal) upsertDeal(data.deal, true)
+        fetchStats()
+      })
+
+      socket.on('crm:deal_stage_changed', (data: { deal: CrmDeal }) => {
+        if (data.deal) upsertDeal(data.deal, false)
+        fetchStats()
+      })
+
+      socket.on('crm:deal_created', (deal: CrmDeal) => {
+        upsertDeal(deal, true)
+        fetchStats()
+      })
+
+      socket.on('crm:deal_updated', (deal: CrmDeal) => {
+        upsertDeal(deal, false)
+        fetchStats()
+      })
+
+      socket.on('crm:deal_deleted', ({ id }: { id: string }) => {
+        deals.value = deals.value.filter(d => String(d._id) !== String(id))
+        fetchStats()
+      })
     } catch (err) {
       console.warn('[CRM] Socket connect failed:', err)
     }
@@ -683,11 +1004,20 @@ export const useCrmStore = defineStore('crm', () => {
     deals,
     activities,
     staffList,
+    leads,
+    leadsStats,
+    isLeadLoading,
+    leadFilterStatus,
+    leadFilterSource,
+    leadSearchQuery,
+    dealViewMode,
     searchQuery,
     filterTier,
     filterStatus,
     filterCustomerId,
     kanbanViewMode,
+    kanbanScope,
+    canViewAllKanban,
     fetchStats,
     fetchCustomers,
     fetchCustomerById,
@@ -704,9 +1034,17 @@ export const useCrmStore = defineStore('crm', () => {
     fetchDeals,
     createDeal,
     updateDeal,
+    updateDealStage,
     deleteDeal,
+    fetchLeads,
+    createLead,
+    updateLead,
+    disqualifyLead,
+    convertLead,
+    deleteLead,
     fetchActivities,
     createActivity,
+    completeActivity,
     fetchStaff,
     initSocket,
   }

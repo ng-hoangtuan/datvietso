@@ -56,6 +56,12 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     cors: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     chunkSizeWarningLimit: 5000,

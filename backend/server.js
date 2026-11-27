@@ -448,6 +448,7 @@ async function start() {
 
     app.use('/api/calendar', require('./routes/calendar')(mongoDb, io));
     app.use('/api/crm', require('./routes/crm')(mongoDb, io));
+    app.use('/api/users', require('./routes/users')(mongoDb, io));
 
     // Luồng 6: quét hạn bản quyền và phiếu chờ kích hoạt, 08:00 mỗi sáng
     assetMonitor = scheduleAssetMonitor(mongoDb, io, { hour: Number(process.env.ASSET_CRON_HOUR || 8) });

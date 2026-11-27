@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useChatStore, type ChatRoom } from '@/stores/useChatStore'
 
 const emit = defineEmits<{
@@ -58,12 +58,107 @@ const partnerId = (room: ChatRoom) =>
   room.partnerId
   || room.members.find(m => String(m.userId) !== String(store.currentUser.userId))?.userId
   || ''
+
+// Hỗ trợ cuộn chuột (Mouse Wheel) mượt mà cho danh sách nhóm chat & cuộc trò chuyện
+const handleWheel = (e: WheelEvent) => {
+  const target = e.currentTarget as HTMLElement
+  if (target) {
+    target.scrollTop += e.deltaY
+  }
+}
+
+// Category tabs horizontal scrolling & drag support
+const categoryScrollRef = ref<HTMLElement | null>(null)
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
+
+const checkScrollability = () => {
+  const el = categoryScrollRef.value
+  if (!el) return
+  canScrollLeft.value = el.scrollLeft > 2
+  canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+}
+
+const scrollCategory = (direction: 'left' | 'right') => {
+  const el = categoryScrollRef.value
+  if (!el) return
+  const offset = direction === 'left' ? -150 : 150
+  el.scrollBy({ left: offset, behavior: 'smooth' })
+}
+
+// Chuyển đổi con lăn chuột (Mouse Wheel) thành cuộn ngang với non-passive listener để chặn cuộn dọc
+const handleCategoryWheel = (e: WheelEvent) => {
+  const el = categoryScrollRef.value
+  if (!el) return
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  if (delta !== 0) {
+    e.preventDefault()
+    el.scrollLeft += delta
+    checkScrollability()
+  }
+}
+
+// Kéo thả chuột ngang (Mouse drag-to-scroll)
+const isMouseDown = ref(false)
+let isDragging = false
+let startX = 0
+let scrollLeftStart = 0
+
+const handleMouseDown = (e: MouseEvent) => {
+  const el = categoryScrollRef.value
+  if (!el) return
+  isMouseDown.value = true
+  isDragging = false
+  startX = e.pageX - el.offsetLeft
+  scrollLeftStart = el.scrollLeft
+}
+
+const handleMouseMove = (e: MouseEvent) => {
+  if (!isMouseDown.value || !categoryScrollRef.value) return
+  const el = categoryScrollRef.value
+  const x = e.pageX - el.offsetLeft
+  const walk = (x - startX) * 1.5
+  if (Math.abs(walk) > 4) {
+    isDragging = true
+  }
+  el.scrollLeft = scrollLeftStart - walk
+  checkScrollability()
+}
+
+const handleMouseUp = () => {
+  isMouseDown.value = false
+  setTimeout(() => {
+    isDragging = false
+  }, 60)
+}
+
+const handleChipClick = (action: () => void) => {
+  if (isDragging) return
+  action()
+}
+
+onMounted(() => {
+  const el = categoryScrollRef.value
+  if (el) {
+    el.addEventListener('wheel', handleCategoryWheel, { passive: false })
+    nextTick(() => checkScrollability())
+  }
+  window.addEventListener('resize', checkScrollability)
+})
+
+onBeforeUnmount(() => {
+  const el = categoryScrollRef.value
+  if (el) {
+    el.removeEventListener('wheel', handleCategoryWheel)
+  }
+  window.removeEventListener('resize', checkScrollability)
+})
 </script>
 
 <template>
   <div class="chat-sidebar-wrapper d-flex flex-column h-100 border-e">
     <!-- Header: Tìm kiếm & Nút Tạo Nhóm -->
-    <div class="pa-3 border-b bg-surface">
+    <div class="pa-3 border-b bg-surface flex-shrink-0">
       <div class="d-flex align-center gap-2 mb-2">
         <v-text-field
           v-model="store.searchKeyword"
@@ -89,48 +184,81 @@ const partnerId = (room: ChatRoom) =>
         </v-tooltip>
       </div>
 
-      <!-- Phân loại kênh (Docs/chat.md mục 3.1 & 3.2) - Chỉ hiện với nhân sự nội bộ -->
-      <div v-if="!isCustomer" class="d-flex align-center gap-1 overflow-x-auto pb-1 category-chips-wrapper">
-        <v-chip
+      <!-- Phân loại kênh (Hỗ trợ cuộn chuột ngang, kéo chuột & nút chuyển) -->
+      <div v-if="!isCustomer" class="category-nav-container d-flex align-center position-relative">
+        <v-btn
+          v-show="canScrollLeft"
+          icon="ri-arrow-left-s-line"
           size="x-small"
-          :variant="store.selectedCategory === 'ALL' ? 'flat' : 'tonal'"
-          :color="store.selectedCategory === 'ALL' ? 'primary' : 'default'"
-          class="cursor-pointer font-weight-medium flex-shrink-0"
-          @click="store.selectedCategory = 'ALL'"
+          variant="tonal"
+          density="compact"
+          color="secondary"
+          class="category-scroll-btn btn-left flex-shrink-0 mr-1"
+          @click="scrollCategory('left')"
+        />
+
+        <div
+          ref="categoryScrollRef"
+          class="d-flex align-center gap-1 overflow-x-auto pb-1 category-chips-wrapper flex-grow-1"
+          :class="{ 'is-grabbing': isMouseDown }"
+          @mousedown="handleMouseDown"
+          @mousemove="handleMouseMove"
+          @mouseup="handleMouseUp"
+          @mouseleave="handleMouseUp"
+          @scroll="checkScrollability"
         >
-          Tất cả
-        </v-chip>
-        <v-chip
+          <v-chip
+            size="x-small"
+            :variant="store.selectedCategory === 'ALL' ? 'flat' : 'tonal'"
+            :color="store.selectedCategory === 'ALL' ? 'primary' : 'default'"
+            class="cursor-pointer font-weight-medium flex-shrink-0"
+            @click="handleChipClick(() => store.selectedCategory = 'ALL')"
+          >
+            Tất cả
+          </v-chip>
+          <v-chip
+            size="x-small"
+            :variant="store.selectedCategory === 'CHANNELS' ? 'flat' : 'tonal'"
+            :color="store.selectedCategory === 'CHANNELS' ? 'primary' : 'default'"
+            class="cursor-pointer font-weight-medium flex-shrink-0"
+            @click="handleChipClick(() => store.selectedCategory = 'CHANNELS')"
+          >
+            <v-icon icon="ri-building-line" size="12" class="mr-1" />
+            Kênh phòng ban
+          </v-chip>
+          <v-chip
+            size="x-small"
+            :variant="store.selectedCategory === 'DIRECT_GROUP' ? 'flat' : 'tonal'"
+            :color="store.selectedCategory === 'DIRECT_GROUP' ? 'primary' : 'default'"
+            class="cursor-pointer font-weight-medium flex-shrink-0"
+            @click="handleChipClick(() => store.selectedCategory = 'DIRECT_GROUP')"
+          >
+            <v-icon icon="ri-user-voice-line" size="12" class="mr-1" />
+            Trực tiếp & Nhóm
+          </v-chip>
+          <v-chip
+            v-if="hasCustomerSupportAccess"
+            size="x-small"
+            :variant="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'flat' : 'tonal'"
+            :color="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'primary' : 'default'"
+            class="cursor-pointer font-weight-medium flex-shrink-0"
+            @click="handleChipClick(() => store.selectedCategory = 'CUSTOMER_SUPPORT')"
+          >
+            <v-icon icon="ri-customer-service-2-line" size="12" class="mr-1" />
+            Hỗ trợ KH
+          </v-chip>
+        </div>
+
+        <v-btn
+          v-show="canScrollRight"
+          icon="ri-arrow-right-s-line"
           size="x-small"
-          :variant="store.selectedCategory === 'CHANNELS' ? 'flat' : 'tonal'"
-          :color="store.selectedCategory === 'CHANNELS' ? 'primary' : 'default'"
-          class="cursor-pointer font-weight-medium flex-shrink-0"
-          @click="store.selectedCategory = 'CHANNELS'"
-        >
-          <v-icon icon="ri-building-line" size="12" class="mr-1" />
-          Kênh phòng ban
-        </v-chip>
-        <v-chip
-          size="x-small"
-          :variant="store.selectedCategory === 'DIRECT_GROUP' ? 'flat' : 'tonal'"
-          :color="store.selectedCategory === 'DIRECT_GROUP' ? 'primary' : 'default'"
-          class="cursor-pointer font-weight-medium flex-shrink-0"
-          @click="store.selectedCategory = 'DIRECT_GROUP'"
-        >
-          <v-icon icon="ri-user-voice-line" size="12" class="mr-1" />
-          Trực tiếp & Nhóm
-        </v-chip>
-        <v-chip
-          v-if="hasCustomerSupportAccess"
-          size="x-small"
-          :variant="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'flat' : 'tonal'"
-          :color="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'primary' : 'default'"
-          class="cursor-pointer font-weight-medium flex-shrink-0"
-          @click="store.selectedCategory = 'CUSTOMER_SUPPORT'"
-        >
-          <v-icon icon="ri-customer-service-2-line" size="12" class="mr-1" />
-          Hỗ trợ KH
-        </v-chip>
+          variant="tonal"
+          density="compact"
+          color="secondary"
+          class="category-scroll-btn btn-right flex-shrink-0 ml-1"
+          @click="scrollCategory('right')"
+        />
       </div>
 
       <!-- Trạng thái kết nối realtime -->
@@ -144,7 +272,7 @@ const partnerId = (room: ChatRoom) =>
     </div>
 
     <!-- Danh sách Cuộc trò chuyện & Kết quả tìm kiếm người dùng (1-1) -->
-    <div class="conversation-list flex-grow-1 overflow-y-auto">
+    <div class="conversation-list flex-grow-1 overflow-y-auto" @wheel.passive="handleWheel">
       <v-list lines="two" class="pa-0">
 
         <!-- TRƯỜNG HỢP: ĐANG TÌM KIẾM - Hiển thị cả Người dùng để nhắn tin 1-1 -->
@@ -372,11 +500,19 @@ const partnerId = (room: ChatRoom) =>
 <style scoped>
 .chat-sidebar-wrapper {
   background-color: rgb(var(--v-theme-surface));
+  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .conversation-list {
-  min-height: 0;
+  flex: 1 1 0 !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .room-item:hover,
 .user-result-item:hover {
@@ -386,10 +522,32 @@ const partnerId = (room: ChatRoom) =>
 .gap-2 { gap: 8px; }
 
 .category-chips-wrapper {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.16) transparent;
+  user-select: none;
+  cursor: grab;
+}
+.category-chips-wrapper.is-grabbing {
+  cursor: grabbing;
 }
 .category-chips-wrapper::-webkit-scrollbar {
-  display: none;
+  height: 3px;
+}
+.category-chips-wrapper::-webkit-scrollbar-track {
+  background: transparent;
+}
+.category-chips-wrapper::-webkit-scrollbar-thumb {
+  background: rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 3px;
+}
+.category-chips-wrapper:hover::-webkit-scrollbar-thumb {
+  background: rgba(var(--v-theme-on-surface), 0.32);
+}
+.category-scroll-btn {
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  padding: 0 !important;
 }
 
 .channel-badge {

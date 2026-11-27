@@ -359,9 +359,24 @@ const selectedCustomer = computed(() =>
 // Các bản quyền của khách hàng đang chọn
 const customerLicenses = computed(() => {
   if (!selectedCustomerId.value) return []
-  return store.poolKeys.filter(
-    k => k.customerId === selectedCustomerId.value && ['Allocated', 'Active'].includes(k.status),
-  )
+  const selCust = selectedCustomer.value
+  const selName = (selCust?.name || '').toLowerCase().trim()
+
+  return store.poolKeys.filter(k => {
+    const isStatusMatch = ['Allocated', 'Active'].includes(k.status)
+    if (!isStatusMatch) return false
+
+    // 1. So khớp trực tiếp theo ID khách hàng
+    if (k.customerId && String(k.customerId) === String(selectedCustomerId.value)) return true
+
+    // 2. Fallback: So khớp linh hoạt theo tên doanh nghiệp (đảm bảo hiển thị ngay cả khi ID lệch do tái nạp dữ liệu)
+    if (k.customerName && selName) {
+      const kName = k.customerName.toLowerCase().trim()
+      if (kName === selName || kName.includes(selName) || selName.includes(kName)) return true
+    }
+
+    return false
+  })
 })
 
 defineExpose({

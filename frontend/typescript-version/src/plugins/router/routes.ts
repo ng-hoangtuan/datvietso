@@ -37,7 +37,15 @@ export const routes = [
         component: () => import('@/pages/crm.vue'),
       },
       {
+        path: 'crm/leads',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
         path: 'crm/customers',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/deals',
         component: () => import('@/pages/crm.vue'),
       },
       {
@@ -45,7 +53,7 @@ export const routes = [
         component: () => import('@/pages/crm.vue'),
       },
       {
-        path: 'crm/deals',
+        path: 'crm/activities',
         component: () => import('@/pages/crm.vue'),
       },
       {
@@ -67,6 +75,14 @@ export const routes = [
       {
         path: 'permissions',
         component: () => import('@/pages/permissions.vue'),
+      },
+      {
+        path: 'users',
+        component: () => import('@/pages/users.vue'),
+      },
+      {
+        path: 'apps/user/list',
+        component: () => import('@/pages/apps/user/list/index.vue'),
       },
     ],
   },

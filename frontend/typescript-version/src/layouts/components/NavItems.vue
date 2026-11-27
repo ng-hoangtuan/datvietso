@@ -106,21 +106,25 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
   <!-- 👉 Phân hệ CRM & Kanban (Dropdown giống nhóm Dashboards) -->
   <VerticalNavGroup :item="{
     title: 'CRM',
-    badgeContent: '3',
+    badgeContent: '4',
     badgeClass: 'bg-primary',
     icon: 'ri-customer-service-2-line',
   }">
+    <VerticalNavLink :item="{
+      title: 'Tiềm năng (Leads)',
+      to: '/crm/leads',
+    }" />
     <VerticalNavLink :item="{
       title: 'Khách hàng',
       to: '/crm/customers',
     }" />
     <VerticalNavLink :item="{
-      title: 'Kanban',
-      to: '/crm/kanban',
+      title: 'Cơ hội (Deals)',
+      to: '/crm/deals',
     }" />
     <VerticalNavLink :item="{
-      title: 'Cơ hội',
-      to: '/crm/deals',
+      title: 'Kanban',
+      to: '/crm/kanban',
     }" />
   </VerticalNavGroup>
   <VerticalNavLink :item="{
@@ -139,6 +143,17 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
     icon: 'ri-archive-line',
     to: '/assets',
   }" />
+
+  <!-- 👉 Quản lý Người Dùng (apps/user/list) -->
+  <VerticalNavGroup :item="{
+    title: 'Người Dùng',
+    icon: 'ri-user-settings-line',
+  }">
+    <VerticalNavLink :item="{
+      title: 'Danh sách',
+      to: '/apps/user/list',
+    }" />
+  </VerticalNavGroup>
 
   <VerticalNavLink :item="{
     title: 'Phân Quyền',

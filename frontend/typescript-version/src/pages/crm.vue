@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/useAuthStore'
 import {
   useCrmStore,
   type Customer,
@@ -12,23 +13,34 @@ import {
 const route = useRoute()
 const router = useRouter()
 const crmStore = useCrmStore()
+const authStore = useAuthStore()
 
-// Tabs điều hướng chính trong CRM: 2 tab chính là Khách Hàng & Kanban
-const activeTab = ref<'customers' | 'kanban' | 'deals' | 'activities'>('customers')
+// Kiểm tra quyền Admin / Quản trị để phân luồng xem All hoặc Cá nhân trên Kanban
+const isAdminUser = computed(() => {
+  const role = (authStore.user?.role || '').toUpperCase()
+  return ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'DEPT_MANAGER', 'HR_MANAGER'].includes(role)
+})
 
-// Đồng bộ với URL path (/crm/customers, /crm/kanban, /crm/deals) hoặc URL query (?tab=customers...)
+// Tabs điều hướng chính trong CRM (Docs/crm.md)
+const activeTab = ref<'leads' | 'customers' | 'deals' | 'kanban' | 'activities'>('leads')
+
+// Đồng bộ với URL path (/crm/leads, /crm/customers, /crm/kanban, /crm/deals) hoặc URL query (?tab=leads...)
 const syncTabFromRoute = () => {
   const p = route.path
   const t = route.query.tab
 
-  if (p.includes('/kanban') || t === 'kanban') {
+  if (p.includes('/leads') || t === 'leads') {
+    activeTab.value = 'leads'
+  } else if (p.includes('/kanban') || t === 'kanban') {
     activeTab.value = 'kanban'
   } else if (p.includes('/deals') || t === 'deals') {
     activeTab.value = 'deals'
   } else if (p.includes('/activities') || t === 'activities') {
     activeTab.value = 'activities'
-  } else {
+  } else if (p.includes('/customers') || t === 'customers') {
     activeTab.value = 'customers'
+  } else {
+    activeTab.value = 'leads'
   }
 }
 
@@ -36,16 +48,21 @@ watch(() => [route.path, route.query.tab], () => {
   syncTabFromRoute()
 })
 
-const switchTab = (tabName: 'customers' | 'kanban' | 'deals' | 'activities') => {
+const switchTab = (tabName: 'leads' | 'customers' | 'deals' | 'kanban' | 'activities') => {
   activeTab.value = tabName
   router.replace({ path: `/crm/${tabName}`, query: route.query })
 }
+
+watch(() => crmStore.filterCustomerId, (newCustId) => {
+  crmStore.fetchKanban(newCustId, crmStore.kanbanScope)
+})
 
 onMounted(async () => {
   syncTabFromRoute()
 
   await Promise.all([
     crmStore.fetchStats(),
+    crmStore.fetchLeads(),
     crmStore.fetchCustomers(),
     crmStore.fetchKanban(),
     crmStore.fetchDeals(),
@@ -720,7 +737,7 @@ const uniqueCustomers = computed(() => {
   return Array.from(map.values())
 })
 
-// Lọc Kanban theo khách hàng (bảo đảm không trùng lặp thẻ)
+// Lọc Kanban theo khách hàng & phạm vi phân quyền (Tất cả vs Cá nhân)
 const filteredKanbanCards = computed(() => {
   const map = new Map<string, KanbanCard>()
   for (const c of crmStore.kanbanCards) {
@@ -728,9 +745,38 @@ const filteredKanbanCards = computed(() => {
       map.set(String(c._id), c)
     }
   }
-  const uniqueCards = Array.from(map.values())
-  if (crmStore.filterCustomerId === 'ALL') return uniqueCards
-  return uniqueCards.filter(c => String(c.customerId) === String(crmStore.filterCustomerId))
+  let uniqueCards = Array.from(map.values())
+
+  // Lọc theo khách hàng nếu người dùng chọn cụ thể
+  if (crmStore.filterCustomerId !== 'ALL') {
+    uniqueCards = uniqueCards.filter(c => String(c.customerId) === String(crmStore.filterCustomerId))
+  }
+
+  // Lọc theo phạm vi cá nhân (nếu scope là 'me' hoặc người dùng không có quyền xem all)
+  if (crmStore.kanbanScope === 'me' && authStore.user) {
+    const myId = String(authStore.user.id || authStore.user.employee_id || '')
+    const myCode = authStore.user.employee_code || ''
+    const myName = (authStore.user.full_name || '').toLowerCase().trim()
+
+    uniqueCards = uniqueCards.filter(c => {
+      // 1. Kiểm tra trong danh sách người được phân công (assignees)
+      const isAssigned = (c.assignees || []).some(a => {
+        if (a.userId && (String(a.userId) === myId || String(a.userId) === myCode)) return true
+        if (a.name && myName && a.name.toLowerCase().trim() === myName) return true
+        return false
+      })
+      if (isAssigned) return true
+
+      // 2. Thẻ do chính cá nhân tạo
+      if ((c as any).createdBy && (String((c as any).createdBy) === myId || String((c as any).createdBy) === myCode)) {
+        return true
+      }
+
+      return false
+    })
+  }
+
+  return uniqueCards
 })
 
 const getCardsForColumn = (columnId: string) => {
@@ -794,6 +840,278 @@ const getColumnTitle = (colId: string) => {
 const getColumnColor = (colId: string) => {
   const col = crmStore.kanbanColumns.find(c => c._id === colId)
   return col ? col.color : 'grey'
+}
+
+// ============================================================================
+// KHÁCH TIỀM NĂNG (LEADS) - Docs/crm.md 3.1 & 4.1
+// ============================================================================
+const isLeadModalOpen = ref(false)
+const isEditLead = ref(false)
+const isLeadSubmitting = ref(false)
+const leadForm = ref<any>({
+  fullName: '',
+  company: '',
+  email: '',
+  phone: '',
+  jobTitle: '',
+  source: 'WEBSITE',
+  estimatedBudget: 0,
+  assignedTo: '',
+  note: '',
+})
+
+const getLeadStatusColor = (status: string) => {
+  switch (status) {
+    case 'NEW': return 'info'
+    case 'CONTACTED': return 'primary'
+    case 'QUALIFIED': return 'warning'
+    case 'DISQUALIFIED': return 'error'
+    case 'CONVERTED': return 'success'
+    default: return 'secondary'
+  }
+}
+
+const getLeadStatusText = (status: string) => {
+  switch (status) {
+    case 'NEW': return 'Mới tiếp nhận'
+    case 'CONTACTED': return 'Đã tiếp cận'
+    case 'QUALIFIED': return 'Đủ điều kiện'
+    case 'DISQUALIFIED': return 'Không đạt'
+    case 'CONVERTED': return 'Đã chuyển đổi'
+    default: return status
+  }
+}
+
+const getLeadSourceText = (source: string) => {
+  switch (source) {
+    case 'WEBSITE': return 'Website'
+    case 'FACEBOOK': return 'Mạng xã hội'
+    case 'GOOGLE_ADS': return 'Google Ads'
+    case 'REFERRAL': return 'Giới thiệu'
+    case 'EVENT': return 'Hội thảo / Sự kiện'
+    case 'COLD_CALL': return 'Telesales'
+    default: return 'Khác'
+  }
+}
+
+const openAddLead = () => {
+  isEditLead.value = false
+  leadForm.value = {
+    fullName: '',
+    company: '',
+    email: '',
+    phone: '',
+    jobTitle: '',
+    source: 'WEBSITE',
+    estimatedBudget: 0,
+    assignedTo: crmStore.staffList[0]?.id || '',
+    note: '',
+  }
+  isLeadModalOpen.value = true
+}
+
+const openEditLead = (lead: any) => {
+  if (lead.isConverted) {
+    alert('Lead đã chuyển đổi thành công sang khách hàng, không thể chỉnh sửa trực tiếp.')
+    return
+  }
+  isEditLead.value = true
+  leadForm.value = {
+    _id: lead._id,
+    fullName: lead.fullName,
+    company: lead.company || '',
+    email: lead.email || '',
+    phone: lead.phone || '',
+    jobTitle: lead.jobTitle || '',
+    source: lead.source || 'OTHER',
+    estimatedBudget: Number(lead.estimatedBudget) || 0,
+    assignedTo: lead.assignedUser?._id || lead.assignedTo || '',
+    note: lead.note || '',
+  }
+  isLeadModalOpen.value = true
+}
+
+const saveLead = async () => {
+  if (!leadForm.value.fullName?.trim()) {
+    alert('Vui lòng nhập họ và tên khách tiềm năng')
+    return
+  }
+  isLeadSubmitting.value = true
+  try {
+    if (isEditLead.value && leadForm.value._id) {
+      await crmStore.updateLead(leadForm.value._id, leadForm.value)
+    } else {
+      await crmStore.createLead(leadForm.value)
+    }
+    isLeadModalOpen.value = false
+  } catch (err: any) {
+    alert(err.message || 'Lỗi lưu Lead')
+  } finally {
+    isLeadSubmitting.value = false
+  }
+}
+
+const deleteLeadConfirm = async (lead: any) => {
+  if (!confirm(`Bạn có chắc chắn muốn xóa khách tiềm năng "${lead.fullName}"?`)) return
+  try {
+    await crmStore.deleteLead(lead._id)
+  } catch (err: any) {
+    alert(err.message || 'Lỗi xóa Lead')
+  }
+}
+
+// Đánh dấu không đạt (Disqualify Lead)
+const isDisqualifyModalOpen = ref(false)
+const disqualifyingLead = ref<any>(null)
+const disqualifyReason = ref('')
+
+const openDisqualifyLead = (lead: any) => {
+  disqualifyingLead.value = lead
+  disqualifyReason.value = ''
+  isDisqualifyModalOpen.value = true
+}
+
+const submitDisqualifyLead = async () => {
+  if (!disqualifyReason.value.trim()) {
+    alert('Vui lòng nhập lý do không đạt yêu cầu theo quy định')
+    return
+  }
+  if (!disqualifyingLead.value?._id) return
+  try {
+    await crmStore.disqualifyLead(disqualifyingLead.value._id, disqualifyReason.value.trim())
+    isDisqualifyModalOpen.value = false
+    disqualifyingLead.value = null
+  } catch (err: any) {
+    alert(err.message || 'Lỗi đánh dấu không đạt')
+  }
+}
+
+// Chuyển đổi Lead (Convert Lead Core Flow)
+const isConvertModalOpen = ref(false)
+const convertingLead = ref<any>(null)
+const isConverting = ref(false)
+const convertForm = ref({
+  customerId: '',
+  customerName: '',
+  dealName: '',
+  dealValue: 0,
+  expectedCloseDate: '',
+})
+
+const openConvertLead = (lead: any) => {
+  convertingLead.value = lead
+  const estVal = Number(lead.estimatedBudget) || 0
+  convertForm.value = {
+    customerId: '',
+    customerName: lead.company || lead.fullName,
+    dealName: `Cơ hội: ${lead.company || lead.fullName}`,
+    dealValue: estVal,
+    expectedCloseDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+  }
+  isConvertModalOpen.value = true
+}
+
+const submitConvertLead = async () => {
+  if (!convertingLead.value?._id) return
+  isConverting.value = true
+  try {
+    await crmStore.convertLead(convertingLead.value._id, convertForm.value)
+    isConvertModalOpen.value = false
+    convertingLead.value = null
+    // Chuyển sang xem Deals
+    switchTab('deals')
+  } catch (err: any) {
+    alert(err.message || 'Lỗi chuyển đổi Lead')
+  } finally {
+    isConverting.value = false
+  }
+}
+
+// ============================================================================
+// KANBAN DEAL PIPELINE & STAGE GATE (Docs/crm.md 4.2 & 5.1)
+// ============================================================================
+const PIPELINE_STAGES = [
+  { key: 'DISCOVERY', title: 'Khảo sát / Tiếp cận', color: '#7367F0', probability: 40, icon: 'ri-search-eye-line' },
+  { key: 'PROPOSAL', title: 'Báo giá / Đề xuất', color: '#00CFE8', probability: 60, icon: 'ri-file-text-line' },
+  { key: 'NEGOTIATION', title: 'Đàm phán hợp đồng', color: '#FF9F43', probability: 80, icon: 'ri-shake-hands-line' },
+  { key: 'WON', title: 'Đã ký kết (Won)', color: '#28C76F', probability: 100, icon: 'ri-check-double-line' },
+  { key: 'LOST', title: 'Thất bại (Lost)', color: '#EA5455', probability: 0, icon: 'ri-close-circle-line' },
+]
+
+const getDealsForStage = (stageKey: string) => {
+  return crmStore.deals.filter(d => d.pipelineStage === stageKey)
+}
+
+const getStageTotal = (stageKey: string) => {
+  const ds = getDealsForStage(stageKey)
+  return ds.reduce((sum, d) => sum + (Number(d.dealValue) || 0), 0)
+}
+
+const getStageExpectedRevenue = (stageKey: string) => {
+  const ds = getDealsForStage(stageKey)
+  return ds.reduce((sum, d) => sum + ((Number(d.dealValue) || 0) * (d.probability || 0)) / 100, 0)
+}
+
+const isLostReasonModalOpen = ref(false)
+const targetDealForStage = ref<any>(null)
+const targetStage = ref('')
+const lostReasonInput = ref('')
+
+const handleMoveDealStage = async (deal: any, nextStage: string) => {
+  if (deal.pipelineStage === nextStage) return
+  if (nextStage === 'LOST') {
+    targetDealForStage.value = deal
+    targetStage.value = nextStage
+    lostReasonInput.value = ''
+    isLostReasonModalOpen.value = true
+    return
+  }
+  try {
+    await crmStore.updateDealStage(String(deal._id), nextStage)
+  } catch (err: any) {
+    alert(err.message || 'Lỗi cập nhật giai đoạn')
+  }
+}
+
+const submitLostReason = async () => {
+  if (!lostReasonInput.value.trim()) {
+    alert('Bắt buộc phải nhập lý do thất bại (Lost Reason) theo quy định')
+    return
+  }
+  if (!targetDealForStage.value?._id) return
+  try {
+    await crmStore.updateDealStage(
+      String(targetDealForStage.value._id),
+      'LOST',
+      lostReasonInput.value.trim()
+    )
+    isLostReasonModalOpen.value = false
+    targetDealForStage.value = null
+  } catch (err: any) {
+    alert(err.message || 'Lỗi lưu lý do thua')
+  }
+}
+
+// Hoàn thành Activity
+const isOutcomeModalOpen = ref(false)
+const targetActivity = ref<any>(null)
+const outcomeInput = ref('')
+
+const openCompleteActivity = (act: any) => {
+  targetActivity.value = act
+  outcomeInput.value = ''
+  isOutcomeModalOpen.value = true
+}
+
+const submitCompleteActivity = async () => {
+  if (!targetActivity.value?._id) return
+  try {
+    await crmStore.completeActivity(targetActivity.value._id, outcomeInput.value.trim())
+    isOutcomeModalOpen.value = false
+    targetActivity.value = null
+  } catch (err: any) {
+    alert(err.message || 'Lỗi cập nhật hoạt động')
+  }
 }
 </script>
 
@@ -1148,11 +1466,36 @@ const getColumnColor = (colId: string) => {
             />
           </div>
 
-          <!-- Controls: Chuyển đổi Chế Độ Xem (Card / Danh Sách) & Nút Tạo Việc -->
+          <!-- Controls: Phân Quyền (Tất cả / Cá nhân), View Mode (Thẻ / Danh Sách) & Nút Tạo Việc -->
           <div class="d-flex flex-wrap align-center gap-3">
             <span class="text-caption text-medium-emphasis text-no-wrap">
               Tổng cộng <strong>{{ filteredKanbanCards.length }}</strong> công việc
             </span>
+
+            <!-- Phân quyền hiển thị: Xem Tất Cả vs Xem Cá Nhân (Yêu cầu 2) -->
+            <div class="d-inline-flex align-center pa-1 rounded border bg-surface" style="gap: 4px;">
+              <v-btn
+                v-if="crmStore.canViewAllKanban || isAdminUser"
+                size="small"
+                :variant="crmStore.kanbanScope === 'all' ? 'flat' : 'text'"
+                :color="crmStore.kanbanScope === 'all' ? 'primary' : undefined"
+                class="text-none font-weight-medium px-3"
+                prepend-icon="ri-team-line"
+                @click="crmStore.fetchKanban(crmStore.filterCustomerId, 'all')"
+              >
+                Tất Cả Công Việc
+              </v-btn>
+              <v-btn
+                size="small"
+                :variant="crmStore.kanbanScope === 'me' ? 'flat' : 'text'"
+                :color="crmStore.kanbanScope === 'me' ? 'primary' : undefined"
+                class="text-none font-weight-medium px-3"
+                prepend-icon="ri-user-line"
+                @click="crmStore.fetchKanban(crmStore.filterCustomerId, 'me')"
+              >
+                {{ (crmStore.canViewAllKanban || isAdminUser) ? 'Việc Của Tôi' : 'Công Việc Của Tôi' }}
+              </v-btn>
+            </div>
 
             <!-- Nút chuyển View Mode: Thẻ vs Danh sách (Segmented Button Group) -->
             <div class="d-inline-flex align-center pa-1 rounded border bg-surface" style="gap: 4px;">
@@ -2670,7 +3013,28 @@ const getColumnColor = (colId: string) => {
 
 .kanban-board-container {
   overflow-x: auto;
-  padding-bottom: 12px;
+  padding-bottom: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.18) transparent;
+}
+
+.kanban-board-container::-webkit-scrollbar {
+  height: 5px;
+}
+
+.kanban-board-container::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.kanban-board-container::-webkit-scrollbar-thumb {
+  background-color: rgba(var(--v-theme-on-surface), 0.18);
+  border-radius: 4px;
+  transition: background-color 0.2s ease;
+}
+
+.kanban-board-container::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(var(--v-theme-primary), 0.5);
 }
 
 .kanban-columns-row {
@@ -2707,6 +3071,27 @@ const getColumnColor = (colId: string) => {
   max-height: calc(100vh - 280px);
   overflow-y: auto;
   transition: background-color 0.2s ease;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.16) transparent;
+}
+
+.kanban-col-body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.kanban-col-body::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.kanban-col-body::-webkit-scrollbar-thumb {
+  background-color: rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 4px;
+  transition: background-color 0.2s ease;
+}
+
+.kanban-col-body::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(var(--v-theme-primary), 0.45);
 }
 
 .kanban-card {
