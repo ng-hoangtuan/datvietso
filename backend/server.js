@@ -12,7 +12,7 @@ const { ObjectId } = require('mongodb');
 const { connectMongo, closeMongo } = require('./db/mongo');
 const { toSocketMessage, emitToConversation } = require('./services/chat');
 const { scheduleAssetMonitor } = require('./jobs/assetMonitor');
-const { requireAuth, isDemoMode } = require('./middleware/auth');
+const { requireAuth, requireActor, isDemoMode } = require('./middleware/auth');
 const { mountGate } = require('./middleware/gate');
 
 process.on('uncaughtException', (err) => {
@@ -372,11 +372,22 @@ io.on('connection', (socket) => {
             if (!uid) return;
 
             const readAt = new Date();
-            await chat.conversations.updateOne(
+            const r = await chat.conversations.updateOne(
                 { _id: new ObjectId(String(conversation_id)), 'members.userId': uid },
                 { $set: { 'members.$[m].lastReadAt': readAt } },
                 { arrayFilters: [{ 'm.userId': uid }] },
             );
+
+            // Có phòng người dùng xem được mà không nằm trong members[] (quản trị
+            // viên với kênh hỗ trợ khách hàng): ở đó không có lastReadAt nào để
+            // dời, nên mốc đi vào users.chatReadMarks[<convId>] — cùng chỗ mà
+            // GET /api/chat/conversations đọc ra.
+            if (r.matchedCount === 0 && mongoDb && ObjectId.isValid(uid)) {
+                await mongoDb.collection('users').updateOne(
+                    { _id: new ObjectId(uid) },
+                    { $set: { [`chatReadMarks.${String(conversation_id)}`]: readAt } },
+                );
+            }
 
             // Các tab khác của cùng người dùng cũng tắt badge
             io.to(`user_${uid}`).emit('conversation_read', {
@@ -420,6 +431,20 @@ async function start() {
 
     uploadGuard = requireAuth(mongoDb);
 
+    // Chặn request KHÔNG có danh tính nào trên các router vốn không kiểm gì.
+    //
+    // Kiểm thử 02.6 tìm ra 9 endpoint nhạy cảm trả 200 cho request ẩn danh:
+    // danh sách nhân sự, kho thiết bị, tài sản số, nhật ký kiểm toán, phiếu bàn
+    // giao, danh bạ, danh sách phòng chat. middleware/auth.js có requireAuth từ
+    // trước nhưng chỉ routes/permission.js dùng.
+    //
+    // Dùng requireActor chứ không phải requireAuth vì requireAuth chỉ đọc header
+    // Bearer, còn mấy router này đang nhận danh tính qua `actorId` / `userId`
+    // trong query và body — gắn requireAuth vào sẽ làm hỏng giao diện.
+    // /api/crm và /api/calendar tự có middleware riêng (đã bỏ nhánh rơi về
+    // SUPER_ADMIN), /api/auth và /api/config phải để công khai.
+    const actorGuard = requireActor(mongoDb);
+
     // Cấu hình công khai cho frontend. CHỈ chứa cờ bật/tắt, không có bí mật nào.
     // Nhờ nó trang đăng nhập biết đang ở bản demo để giấu gợi ý tài khoản mẫu —
     // tắt endpoint demo-accounts là chưa đủ, vì 4 nút đó vốn viết cứng trong
@@ -438,17 +463,17 @@ async function start() {
     //   /api/assets       kho thiết bị + kho bản quyền
     //   /api/assignments  phiếu cấp phát / thu hồi
     //   /api/employees    offboarding theo nhân sự
-    app.use('/api/assets', require('./routes/assets')(mongoDb, io));
-    app.use('/api/assignments', require('./routes/assignments')(mongoDb, io));
-    app.use('/api/employees', require('./routes/employees')(mongoDb, io));
+    app.use('/api/assets', actorGuard, require('./routes/assets')(mongoDb, io));
+    app.use('/api/assignments', actorGuard, require('./routes/assignments')(mongoDb, io));
+    app.use('/api/employees', actorGuard, require('./routes/employees')(mongoDb, io));
 
     chatRoutes = require('./routes/chat')(mongoDb, io);
     chat = chatRoutes.chat; // cùng một tầng nghiệp vụ cho REST và socket
-    app.use('/api/chat', chatRoutes);
+    app.use('/api/chat', actorGuard, chatRoutes);
 
     app.use('/api/calendar', require('./routes/calendar')(mongoDb, io));
     app.use('/api/crm', require('./routes/crm')(mongoDb, io));
-    app.use('/api/users', require('./routes/users')(mongoDb, io));
+    app.use('/api/users', actorGuard, require('./routes/users')(mongoDb, io));
 
     // Luồng 6: quét hạn bản quyền và phiếu chờ kích hoạt, 08:00 mỗi sáng
     assetMonitor = scheduleAssetMonitor(mongoDb, io, { hour: Number(process.env.ASSET_CRON_HOUR || 8) });

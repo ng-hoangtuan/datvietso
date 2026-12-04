@@ -116,6 +116,164 @@ module.exports = function (db, io) {
     // tin cuối + 1 câu lấy thành viên). Ở đây members đã embed và lastMessage là
     // snapshot, nên còn HAI query: một lấy phòng, một đếm chưa đọc cho tất cả phòng.
     // -----------------------------------------------------------------------
+    /**
+     * Tập phòng mà người này được xem, theo đúng quy tắc phân loại kênh.
+     *
+     * Tách khỏi GET /conversations vì nút "Đọc hết" cũng phải dựa trên CÙNG
+     * tập phòng đó. Trước đây read-all chỉ dời mốc trong members[], nên quản
+     * trị viên — người xem được kênh hỗ trợ khách hàng mà không nằm trong
+     * members — bấm đọc hết mà badge vẫn giữ nguyên số cũ.
+     */
+    async function resolveVisibility(uid) {
+        // Kiểm tra phân loại người dùng và vai trò (Docs/chat.md, permission.md)
+        let isCustomer = false;
+        let isAdmin = false;
+        let isIT = false;
+        let userTags = [];
+
+        let uDoc = null;
+        if (ObjectId.isValid(uid)) {
+            uDoc = await users.findOne({ _id: new ObjectId(uid) });
+            if (uDoc) {
+                const role = (uDoc.role || '').toUpperCase();
+                const userType = uDoc.userType || (role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL');
+                isCustomer = userType === 'CUSTOMER' || role === 'CUSTOMER';
+                isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
+                userTags = (uDoc.tags || []).map((t) => t.toUpperCase());
+                isIT = ['IT', 'IT_LEAD', 'IT_MEMBER'].includes(role) || userTags.includes('IT') || userTags.includes('TECH');
+            }
+        }
+
+        // Quy tắc lọc kênh:
+        // 1. Admin: TOÀN QUYỀN xem tất cả phòng ban và kênh chung (yêu cầu của người dùng)
+        // 2. User có role IT: CHỈ XEM ĐƯỢC nhóm chat có tag là IT (hoặc TECH)
+        // 3. Khách hàng (CUSTOMER): Cách ly hoàn toàn khỏi kênh nội bộ
+        // 4. Nhân sự khác: Xem các kênh phòng ban có tag thuộc danh sách tags của họ
+        let filterQuery;
+        if (isAdmin) {
+            // Tự động đảm bảo Admin luôn có mặt trong members của mọi kênh phòng ban
+            await conversations.updateMany(
+                {
+                    channelType: { $in: ['department', 'general'] },
+                    'members.userId': { $ne: uid },
+                },
+                {
+                    $push: {
+                        members: {
+                            userId: uid,
+                            userName: uDoc?.fullName || 'Quản trị viên',
+                            avatar: uDoc?.avatar || null,
+                            role: 'admin',
+                            joinedAt: new Date(),
+                            lastReadAt: new Date(),
+                        },
+                    },
+                }
+            );
+
+            filterQuery = {
+                $or: [
+                    { channelType: 'department' },
+                    { channelType: 'general' },
+                    { channelType: 'customer_support' },
+                    {
+                        'members.userId': uid,
+                        $or: [
+                            { type: 'group' },
+                            { createdBy: uid },
+                            { lastMessage: { $ne: null } },
+                        ],
+                    },
+                ],
+            };
+        } else if (isCustomer) {
+            filterQuery = {
+                'members.userId': uid,
+                channelType: { $in: ['customer_support', 'direct'] },
+                $or: [
+                    { channelType: 'customer_support' },
+                    { createdBy: uid },
+                    { lastMessage: { $ne: null } },
+                ],
+            };
+        } else if (isIT) {
+            // User có role IT xem được các kênh phòng ban có tag thuộc tags của họ (hoặc IT/TECH) hoặc kênh họ là thành viên
+            const itTags = [...new Set([...userTags, 'IT', 'TECH', 'it', 'tech'])];
+            filterQuery = {
+                'members.userId': uid,
+                $or: [
+                    { channelType: 'general' },
+                    {
+                        channelType: 'department',
+                        $or: [
+                            { departmentTag: { $in: itTags } },
+                            { 'members.userId': uid },
+                        ],
+                    },
+                    { channelType: 'group' },
+                    {
+                        type: 'direct',
+                        $or: [
+                            { createdBy: uid },
+                            { lastMessage: { $ne: null } },
+                        ],
+                    },
+                ],
+            };
+        } else {
+            filterQuery = {
+                'members.userId': uid,
+                $or: [
+                    { channelType: 'general' },
+                    {
+                        channelType: 'department',
+                        $or: [
+                            { departmentTag: { $in: userTags } },
+                            { 'members.userId': uid },
+                        ],
+                    },
+                    { channelType: 'customer_support' },
+                    { channelType: 'group' },
+                    {
+                        type: 'direct',
+                        $or: [
+                            { createdBy: uid },
+                            { lastMessage: { $ne: null } },
+                        ],
+                    },
+                ],
+            };
+        }
+
+        return { filterQuery, uDoc, isAdmin, isCustomer, isIT, userTags };
+    }
+
+    /**
+     * Đánh dấu đã đọc một phòng mà người này XEM ĐƯỢC nhưng không có bản ghi
+     * trong members[] — quản trị viên với kênh hỗ trợ khách hàng là trường hợp
+     * điển hình. Ở đó không có members[].lastReadAt nào để dời, nên trước đây
+     * mở phòng xong badge vẫn quay lại số cũ sau khi tải lại trang.
+     *
+     * Mốc ghi vào users.chatReadMarks[<convId>] thay vì tự thêm mình vào
+     * members[], để không âm thầm sửa thành phần nhóm.
+     *
+     * @returns {Promise<boolean>} true nếu đã ghi được mốc
+     */
+    async function markReadOutsideMembers(uid, cid, readAt) {
+        if (!ObjectId.isValid(String(uid))) return false;
+
+        const { filterQuery } = await resolveVisibility(String(uid));
+        const seen = await conversations.countDocuments({ $and: [{ _id: cid }, filterQuery] }, { limit: 1 });
+        if (!seen) return false;
+
+        await users.updateOne(
+            { _id: new ObjectId(String(uid)) },
+            { $set: { [`chatReadMarks.${String(cid)}`]: readAt } },
+        );
+
+        return true;
+    }
+
     router.get('/conversations', async (req, res) => {
         try {
             const { userId } = req.query;
@@ -123,126 +281,24 @@ module.exports = function (db, io) {
 
             const uid = String(userId);
 
-            // Kiểm tra phân loại người dùng và vai trò (Docs/chat.md, permission.md)
-            let isCustomer = false;
-            let isAdmin = false;
-            let isIT = false;
-            let userTags = [];
+            const { filterQuery, isAdmin, uDoc } = await resolveVisibility(uid);
 
-            let uDoc = null;
-            if (ObjectId.isValid(uid)) {
-                uDoc = await users.findOne({ _id: new ObjectId(uid) });
-                if (uDoc) {
-                    const role = (uDoc.role || '').toUpperCase();
-                    const userType = uDoc.userType || (role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL');
-                    isCustomer = userType === 'CUSTOMER' || role === 'CUSTOMER';
-                    isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
-                    userTags = (uDoc.tags || []).map((t) => t.toUpperCase());
-                    isIT = ['IT', 'IT_LEAD', 'IT_MEMBER'].includes(role) || userTags.includes('IT') || userTags.includes('TECH');
-                }
-            }
+            // Mốc đã đọc có thể đến từ ba nguồn, lấy cái MUỘN NHẤT:
+            //   members[].lastReadAt   phòng mình là thành viên
+            //   users.chatReadAllAt    nút "Đọc hết"
+            //   users.chatReadMarks[]  phòng mình xem được mà không là thành viên
+            // Hai nguồn sau cần có vì tập phòng xem được rộng hơn tập phòng có
+            // bản ghi thành viên (quản trị viên với kênh hỗ trợ khách hàng).
+            const readAllAt = (uDoc && uDoc.chatReadAllAt) || null;
+            const readMarks = (uDoc && uDoc.chatReadMarks) || {};
+            const effectiveMark = (me, convId) => {
+                const xs = [me && me.lastReadAt, readAllAt, readMarks[String(convId)]]
+                    .filter(Boolean)
+                    .map((d) => new Date(d).getTime())
+                    .filter((t) => Number.isFinite(t));
 
-            // Quy tắc lọc kênh:
-            // 1. Admin: TOÀN QUYỀN xem tất cả phòng ban và kênh chung (yêu cầu của người dùng)
-            // 2. User có role IT: CHỈ XEM ĐƯỢC nhóm chat có tag là IT (hoặc TECH)
-            // 3. Khách hàng (CUSTOMER): Cách ly hoàn toàn khỏi kênh nội bộ
-            // 4. Nhân sự khác: Xem các kênh phòng ban có tag thuộc danh sách tags của họ
-            let filterQuery;
-            if (isAdmin) {
-                // Tự động đảm bảo Admin luôn có mặt trong members của mọi kênh phòng ban
-                await conversations.updateMany(
-                    {
-                        channelType: { $in: ['department', 'general'] },
-                        'members.userId': { $ne: uid },
-                    },
-                    {
-                        $push: {
-                            members: {
-                                userId: uid,
-                                userName: uDoc?.fullName || 'Quản trị viên',
-                                avatar: uDoc?.avatar || null,
-                                role: 'admin',
-                                joinedAt: new Date(),
-                                lastReadAt: new Date(),
-                            },
-                        },
-                    }
-                );
-
-                filterQuery = {
-                    $or: [
-                        { channelType: 'department' },
-                        { channelType: 'general' },
-                        { channelType: 'customer_support' },
-                        {
-                            'members.userId': uid,
-                            $or: [
-                                { type: 'group' },
-                                { createdBy: uid },
-                                { lastMessage: { $ne: null } },
-                            ],
-                        },
-                    ],
-                };
-            } else if (isCustomer) {
-                filterQuery = {
-                    'members.userId': uid,
-                    channelType: { $in: ['customer_support', 'direct'] },
-                    $or: [
-                        { channelType: 'customer_support' },
-                        { createdBy: uid },
-                        { lastMessage: { $ne: null } },
-                    ],
-                };
-            } else if (isIT) {
-                // User có role IT xem được các kênh phòng ban có tag thuộc tags của họ (hoặc IT/TECH) hoặc kênh họ là thành viên
-                const itTags = [...new Set([...userTags, 'IT', 'TECH', 'it', 'tech'])];
-                filterQuery = {
-                    'members.userId': uid,
-                    $or: [
-                        { channelType: 'general' },
-                        {
-                            channelType: 'department',
-                            $or: [
-                                { departmentTag: { $in: itTags } },
-                                { 'members.userId': uid },
-                            ],
-                        },
-                        { channelType: 'group' },
-                        {
-                            type: 'direct',
-                            $or: [
-                                { createdBy: uid },
-                                { lastMessage: { $ne: null } },
-                            ],
-                        },
-                    ],
-                };
-            } else {
-                filterQuery = {
-                    'members.userId': uid,
-                    $or: [
-                        { channelType: 'general' },
-                        {
-                            channelType: 'department',
-                            $or: [
-                                { departmentTag: { $in: userTags } },
-                                { 'members.userId': uid },
-                            ],
-                        },
-                        { channelType: 'customer_support' },
-                        { channelType: 'group' },
-                        {
-                            type: 'direct',
-                            $or: [
-                                { createdBy: uid },
-                                { lastMessage: { $ne: null } },
-                            ],
-                        },
-                    ],
-                };
-            }
-
+                return xs.length ? new Date(Math.max(...xs)) : null;
+            };
             const docs = await conversations
                 .find(filterQuery)
                 .sort({ updatedAt: -1 })
@@ -267,7 +323,7 @@ module.exports = function (db, io) {
             const marks = docs.map((c) => {
                 const me = c.members.find((m) => m.userId === uid);
 
-                return { _id: c._id, lastReadAt: (me && me.lastReadAt) || null };
+                return { _id: c._id, lastReadAt: effectiveMark(me, c._id) };
             });
             const counts = await chat.countUnread(marks, uid);
 
@@ -306,7 +362,7 @@ module.exports = function (db, io) {
                     createdBy: conv.createdBy || null,
                     unreadCount: count.unread,
                     mentionCount: count.mentions,
-                    lastReadAt: (me && me.lastReadAt) || null,
+                    lastReadAt: effectiveMark(me, conv._id),
                     members: conv.members.map((m) => ({
                         userId: m.userId,
                         name: m.userName,
@@ -429,6 +485,27 @@ module.exports = function (db, io) {
         }
         if (!createdBy || !createdBy.userId) {
             return res.status(400).json({ error: 'Thiếu thông tin người tạo nhóm!' });
+        }
+
+        // Tên thành viên là bắt buộc.
+        //
+        // Bên dưới map `userName: m.name` rồi ghi thẳng. $jsonSchema của
+        // collection conversations đòi userName là chuỗi, nên một phần tử thiếu
+        // `name` bị validator chặn ở tầng database và nổi lên thành HTTP 500
+        // {"error":"Document failed validation"} — lỗi nhập liệu mà giao diện
+        // không biết phần tử nào sai (kiểm thử 05.3).
+        const namelessAt = members.findIndex((m) => !m || !String(m.name || '').trim());
+        if (namelessAt !== -1) {
+            return res.status(400).json({
+                error: `Thành viên thứ ${namelessAt + 1} thiếu tên (members[].name là bắt buộc)`,
+                field: `members[${namelessAt}].name`,
+            });
+        }
+        if (!String(createdBy.name || '').trim()) {
+            return res.status(400).json({
+                error: 'Thiếu tên người tạo nhóm (createdBy.name là bắt buộc)',
+                field: 'createdBy.name',
+            });
         }
 
         // Loại trùng userId trước khi ghi: unique index không ép được bên trong
@@ -984,9 +1061,12 @@ module.exports = function (db, io) {
                 { arrayFilters: [{ 'm.userId': String(userId) }] },
             );
             if (r.matchedCount === 0) {
-                return res.status(404).json({
-                    error: 'Không tìm thấy cuộc trò chuyện, hoặc bạn không phải thành viên',
-                });
+                const ok = await markReadOutsideMembers(userId, cid, readAt);
+                if (!ok) {
+                    return res.status(404).json({
+                        error: 'Không tìm thấy cuộc trò chuyện, hoặc bạn không được xem phòng này',
+                    });
+                }
             }
 
             // Để tab khác của cùng người dùng cũng tắt badge
@@ -999,6 +1079,53 @@ module.exports = function (db, io) {
             res.json({ message: 'Đã đánh dấu đã đọc', lastReadAt: readAt });
         } catch (err) {
             console.error('Error marking conversation read:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // -----------------------------------------------------------------------
+    // 11b. POST /api/chat/conversations/read-all — đánh dấu đã đọc MỌI phòng
+    //
+    // Nút "Đọc hết" ở khay thông báo trên header. Đặt lastReadAt = bây giờ cho
+    // mọi bản ghi thành viên của người này, nên badge tắt và sống qua F5 y như
+    // khi đọc từng phòng.
+    //
+    // arrayFilters chỉ sửa phần tử của CHÍNH người gọi trong members[], không
+    // chạm mốc đã đọc của người khác trong cùng phòng.
+    //
+    // Ghi thêm mốc chung users.chatReadAllAt, vì tập phòng xem được rộng hơn tập
+    // phòng có bản ghi thành viên: quản trị viên xem được kênh hỗ trợ khách hàng
+    // mà không nằm trong members[], ở đó không có lastReadAt nào để dời nên badge
+    // sẽ giữ nguyên số cũ. Không tự thêm mình vào members[] vì như vậy là sửa
+    // thành phần nhóm, việc người dùng không yêu cầu.
+    // -----------------------------------------------------------------------
+    router.post('/conversations/read-all', async (req, res) => {
+        try {
+            const userId = String((req.body && req.body.userId) || req.query.userId || '');
+            if (!userId) return res.status(400).json({ error: 'Thiếu userId' });
+
+            const readAt = new Date();
+            const [r] = await Promise.all([
+                conversations.updateMany(
+                    { 'members.userId': userId },
+                    { $set: { 'members.$[m].lastReadAt': readAt } },
+                    { arrayFilters: [{ 'm.userId': userId }] },
+                ),
+                ObjectId.isValid(userId)
+                    ? users.updateOne({ _id: new ObjectId(userId) }, { $set: { chatReadAllAt: readAt } })
+                    : Promise.resolve(null),
+            ]);
+
+            // Tab / thiết bị khác của cùng người dùng cũng tắt badge
+            io.to(`user_${userId}`).emit('all_conversations_read', { userId, lastReadAt: readAt });
+
+            res.json({
+                message: `Đã đánh dấu đã đọc ${r.modifiedCount} cuộc trò chuyện`,
+                updated: r.modifiedCount,
+                lastReadAt: readAt,
+            });
+        } catch (err) {
+            console.error('Error marking all conversations read:', err);
             res.status(500).json({ error: err.message });
         }
     });

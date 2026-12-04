@@ -12,7 +12,15 @@
     "seed": "node migrate.js --seed",
     "seed:all": "node seed-all-fresh.js",
     "seed:chat": "node migrate.js --fresh --seed --only=conversations,messages",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "enrich": "node scripts/seed_enrich.js",
+    "enrich:big": "node scripts/seed_enrich.js --scale=3",
+    "test": "node tests/run.js",
+    "test:fast": "node tests/run.js --fast",
+    "test:data": "node tests/01-data-integrity.js",
+    "test:api": "node tests/run.js 2 3 4 5",
+    "test:perf": "node tests/run.js 6 7",
+    "test:balance": "node tests/08-work-balancing.js",
+    "test:realtime": "node tests/09-realtime.js"
   },
   "keywords": [],
   "author": "",

@@ -64,6 +64,85 @@ function requireAuth(db, roles = null) {
 }
 
 /**
+ * Lấy userId từ bất kỳ quy ước nào hệ thống đang dùng: header Bearer,
+ * header x-user-id, hoặc actorId / userId trong query hay body.
+ *
+ * Phải nhận cả bốn vì giao diện hiện dùng lẫn lộn: useAssetStore và
+ * HardwareWarrantyTable gửi `?actorId=`, useChatStore gửi `?userId=`,
+ * useCrmStore gửi `x-user-id`, còn useAuthStore / useCalendarStore /
+ * usePermissionStore gửi header Bearer. Thống nhất về một quy ước là việc
+ * đáng làm nhưng không làm chung với bản sửa lỗi bảo mật này.
+ */
+function actorIdFromRequest(req) {
+    const fromToken = userIdFromRequest(req);
+    if (fromToken) return fromToken;
+
+    const raw = req.headers['x-user-id']
+        || (req.query && (req.query.actorId || req.query.userId))
+        || (req.body && (req.body.actorId || req.body.userId));
+
+    const id = raw ? String(raw) : '';
+
+    return id && ObjectId.isValid(id) ? id : null;
+}
+
+/**
+ * Middleware: chặn request KHÔNG có danh tính nào.
+ *
+ * Vì sao cần thêm bên cạnh requireAuth: requireAuth chỉ đọc header Bearer, nên
+ * gắn nó lên những router đang dùng quy ước `actorId` / `userId` sẽ làm hỏng
+ * giao diện. Hàm này nhận mọi quy ước đang có, nhờ vậy gắn được ngay mà không
+ * phải viết lại tầng gọi API của frontend.
+ *
+ * Nó bịt lỗ "9 endpoint nhạy cảm trả 200 khi chưa đăng nhập" (kiểm thử 02.6):
+ * GET /api/users, /api/users/stats, /api/assets/physical, /api/assets/digital,
+ * /api/assets/audit-logs, /api/assignments, /api/chat/contacts,
+ * /api/chat/conversations, /api/calendar/events.
+ *
+ * KHÔNG chặn được người cố tình giả mạo, vì token vẫn chưa có chữ ký — xem
+ * cảnh báo ở đầu file. Việc của nó là đưa những endpoint này lên ĐÚNG mức bảo
+ * mật của phần còn lại của hệ thống, không phải sửa nợ chữ ký token.
+ *
+ * Không ghi đè req.user nếu router phía sau đã tự dựng (ví dụ routes/crm.js).
+ *
+ * @param {import('mongodb').Db} db
+ */
+function requireActor(db) {
+    const users = db.collection('users');
+
+    return async function (req, res, next) {
+        try {
+            const id = actorIdFromRequest(req);
+            if (!id) {
+                return res.status(401).json({ error: 'Cần đăng nhập để thực hiện thao tác này' });
+            }
+
+            const u = await users.findOne(
+                { _id: new ObjectId(id) },
+                { projection: { fullName: 1, role: 1, status: 1, email: 1 } },
+            );
+            if (!u) return res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ' });
+
+            if (!req.user) {
+                req.user = {
+                    id: u._id,
+                    name: u.fullName,
+                    fullName: u.fullName,
+                    role: u.role,
+                    email: u.email || null,
+                };
+            }
+
+            return next();
+        } catch (err) {
+            console.error('[auth] lỗi kiểm tra danh tính:', err.message);
+
+            return res.status(500).json({ error: 'Lỗi xác thực' });
+        }
+    };
+}
+
+/**
  * Chặn một endpoint khi đang chạy bản demo.
  *
  * Dùng cho những endpoint an toàn trong mạng nội bộ nhưng không nên mở ra
@@ -88,4 +167,7 @@ function isDemoMode() {
     return String(process.env.DEMO_MODE || '').toLowerCase() === 'true';
 }
 
-module.exports = { requireAuth, authMiddleware: requireAuth, blockInDemo, isDemoMode, userIdFromRequest };
+module.exports = {
+    requireAuth, authMiddleware: requireAuth, requireActor,
+    blockInDemo, isDemoMode, userIdFromRequest, actorIdFromRequest,
+};

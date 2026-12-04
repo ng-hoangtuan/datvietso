@@ -5,7 +5,7 @@ import {
   CATEGORY_LABEL, PACKAGING_LABEL,
   ASSIGNMENT_STATUS_COLOR, ASSIGNMENT_STATUS_LABEL,
 } from '@/stores/useAssetStore'
-import { API_BASE } from '@/utils/api'
+import { API_BASE, authHeader } from '@/utils/api'
 import { vnAutocompleteFilter } from '@/utils/vnSearch'
 
 /**
@@ -32,7 +32,7 @@ const result = ref<any | null>(null)
 
 onMounted(async () => {
   try {
-    const res = await fetch(`${API_BASE}/api/chat/contacts`)
+    const res = await fetch(`${API_BASE}/api/chat/contacts`, { headers: authHeader() })
     if (res.ok) contacts.value = await res.json()
   }
   catch (e) { /* bỏ qua, người dùng vẫn chọn được nếu tải lại */ }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useAssetStore, PACKAGING_LABEL, type DigitalAsset } from '@/stores/useAssetStore'
-import { API_BASE } from '@/utils/api'
+import { API_BASE, authHeader } from '@/utils/api'
 import { vnAutocompleteFilter } from '@/utils/vnSearch'
 
 /**
@@ -31,7 +31,7 @@ const error = ref('')
 
 const loadContacts = async () => {
   try {
-    const res = await fetch(`${API_BASE}/api/chat/contacts`)
+    const res = await fetch(`${API_BASE}/api/chat/contacts`, { headers: authHeader() })
     if (res.ok) contacts.value = await res.json()
   }
   catch (e) { /* danh bạ không tải được thì vẫn nhập tay id được */ }

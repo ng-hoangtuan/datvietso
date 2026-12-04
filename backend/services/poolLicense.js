@@ -1,6 +1,8 @@
 const { ObjectId } = require('mongodb');
 const { encrypt, decrypt, maskKey } = require('./assetCrypto');
 const { checkUserPermission, getUserEffectivePermissions } = require('./permission');
+// AssetError mang theo mã HTTP nên route khỏi phải đoán 400 hay 500.
+const { AssetError } = require('./assets');
 
 /**
  * Tầng nghiệp vụ Kho Key / License (Pool Key) & Điều phối cấp phát tập trung.
@@ -30,6 +32,43 @@ function poolLicenseService(db, io) {
         if (s === 'revoked' || s === 'burned') return 'Revoked';
         return st;
     };
+
+    /**
+     * Điều kiện khớp MỘT key còn rảnh trong pool, dùng làm FILTER của updateOne.
+     *
+     * Vì sao điều kiện trạng thái phải nằm trong chính lệnh ghi: trước đây mã
+     * đọc pool bằng findOne, kiểm trạng thái bằng findIndex, rồi mới ghi với
+     * filter chỉ có { _id, 'keyPool.keyId' }. Giữa lúc đọc và lúc ghi không có
+     * gì chặn, nên nhiều lệnh xuất key chạy song song cùng đọc thấy
+     * 'Available', cùng vượt qua kiểm tra, rồi cùng ghi — một key bản quyền
+     * rơi vào tay nhiều khách hàng. Kiểm thử 07.4 bắt đúng tình huống này: 5
+     * lệnh đồng thời trên cùng một key đều trả 200.
+     *
+     * Đưa điều kiện vào filter thì MongoDB bảo đảm chỉ lệnh ĐẦU TIÊN khớp;
+     * những lệnh sau có matchedCount = 0 và bị chặn bằng AssetError 409. Đây
+     * đúng là cách assignPhysical (services/assets.js) vẫn làm từ trước: nó lọc
+     * status:'available' ngay trong filter nên 10 lệnh bàn giao đồng thời chỉ
+     * một lệnh thành công.
+     *
+     * normalizeStatus() coi null / rỗng / thiếu trường là 'Available', nên
+     * filter phải nhận cả ba dạng đó, không chỉ đúng chữ 'Available'.
+     */
+    const availableKeyFilter = (kId) => ({
+        keyPool: {
+            $elemMatch: {
+                keyId: kId,
+                $or: [
+                    { status: { $in: ['Available', 'available', 'AVAILABLE', null, ''] } },
+                    { status: { $exists: false } },
+                ],
+            },
+        },
+    });
+
+    /** Lỗi khi key bị lệnh khác giữ trước. 409 = tranh chấp, không phải lỗi nhập. */
+    const keyTakenError = () => new AssetError(
+        'Key này vừa được cấp cho yêu cầu khác, vui lòng chọn key khác!', 409,
+    );
 
     const ACTION_MAP = {
         LICENSE_ACTIVATED: 'ACTIVATE',
@@ -271,11 +310,14 @@ function poolLicenseService(db, io) {
     async function createLicenseRequest(data, actor) {
         const { customerId, digitalAssetId, requestType = 'NEW', note } = data;
 
+        // Dùng AssetError để route trả đúng 400 / 404: trước đây hai dòng này
+        // ném Error thường nên một customerId sai định dạng bị trả thành 500
+        // (kiểm thử 03.5).
         const cId = toId(customerId);
-        if (!cId) throw new Error('Thiếu hoặc sai customerId');
+        if (!cId) throw new AssetError('Thiếu hoặc sai customerId', 400);
 
         const customer = await crmCustomers.findOne({ _id: cId });
-        if (!customer) throw new Error('Không tìm thấy khách hàng trong CRM');
+        if (!customer) throw new AssetError('Không tìm thấy khách hàng trong CRM', 404);
 
         let assetName = 'License Bản Quyền';
         let dId = null;
@@ -533,9 +575,12 @@ function poolLicenseService(db, io) {
         const now = new Date();
         const expiryDate = asset.expiryDate || new Date(now.getTime() + 365 * 86400000);
 
-        // Khóa Key sang 'Allocated'
-        await digitalAssets.updateOne(
-            { _id: aId, 'keyPool.keyId': kId },
+        // Khóa Key sang 'Allocated'. Điều kiện "key còn rảnh" nằm TRONG filter
+        // nên hai lệnh song song không thể cùng ghi một key — xem
+        // availableKeyFilter ở đầu file. findIndex phía trên vẫn giữ để báo lỗi
+        // sớm với thông điệp rõ hơn, nhưng nó KHÔNG phải chốt chặn.
+        const allocRes = await digitalAssets.updateOne(
+            { _id: aId, ...availableKeyFilter(kId) },
             {
                 $set: {
                     'keyPool.$.status': 'Allocated',
@@ -551,6 +596,10 @@ function poolLicenseService(db, io) {
                 },
             }
         );
+
+        // Không khớp = lệnh khác vừa giữ key này. Phải chặn TRƯỚC khi sinh thẻ
+        // Kanban, sự kiện lịch và cập nhật CRM, nếu không sẽ để lại rác.
+        if (allocRes.matchedCount === 0) throw keyTakenError();
 
         // Tích hợp CRM - Kanban - Calendar (Mục 1.5)
         const { kanbanCardId, calendarEventId } = await createKanbanAndCalendar(
@@ -659,9 +708,9 @@ function poolLicenseService(db, io) {
         const count = await licenseRequests.countDocuments();
         const code = `REQ-${now.getFullYear()}-${String(count + 1).padStart(4, '0')}`;
 
-        // 1. Khóa Key sang 'Allocated'
-        await digitalAssets.updateOne(
-            { _id: aId, 'keyPool.keyId': kId },
+        // 1. Khóa Key sang 'Allocated' — cùng chốt nguyên tử như Kịch bản A
+        const dispatchRes = await digitalAssets.updateOne(
+            { _id: aId, ...availableKeyFilter(kId) },
             {
                 $set: {
                     'keyPool.$.status': 'Allocated',
@@ -677,6 +726,8 @@ function poolLicenseService(db, io) {
                 },
             }
         );
+
+        if (dispatchRes.matchedCount === 0) throw keyTakenError();
 
         const rId = new ObjectId();
 
@@ -1080,22 +1131,33 @@ function poolLicenseService(db, io) {
         const role = (actor.role || '').toUpperCase();
         const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(role);
 
-        // Chỉ Admin hoặc IT Member được giao mới được xem
+        // Dùng AssetError để route trả đúng mã: trước đây cả bốn trường hợp dưới
+        // đây đều ném Error thường nên bị trả thành HTTP 500. Người dùng bị chặn
+        // vì thiếu quyền, hay bấm xem key của yêu cầu chưa được cấp key, đều
+        // nhận "lỗi máy chủ" và giao diện không hiện được lý do.
         if (!isAdmin && String(reqDoc.assignedMemberId) !== String(actor.id)) {
-            throw new Error('Bạn không có quyền xem Key của yêu cầu này!');
+            throw new AssetError('Bạn không có quyền xem Key của yêu cầu này!', 403);
         }
 
         if (!reqDoc.digitalAssetId || !reqDoc.allocatedKeyId) {
-            throw new Error('Chưa có Key được cấp cho yêu cầu này!');
+            throw new AssetError('Yêu cầu này chưa được cấp Key từ kho Pool', 409);
         }
 
         const asset = await digitalAssets.findOne({ _id: reqDoc.digitalAssetId });
-        if (!asset) throw new Error('Không tìm thấy tài sản trong kho');
+        if (!asset) throw new AssetError('Không tìm thấy tài sản trong kho', 404);
 
         const keyItem = (asset.keyPool || []).find(
             (k) => String(k.keyId) === String(reqDoc.allocatedKeyId)
         );
-        if (!keyItem) throw new Error('Không tìm thấy Key trong Pool');
+        // Dữ liệu lệch: yêu cầu ghi là có key nhưng kho của tài sản đó không có.
+        // Nêu rõ cả hai id để người sửa dữ liệu biết tra ở đâu.
+        if (!keyItem) {
+            throw new AssetError(
+                `Key của yêu cầu này không còn trong kho của "${asset.name}" `
+                + '— dữ liệu kho key và yêu cầu không khớp, cần đối soát lại',
+                409,
+            );
+        }
 
         const rawKey = decrypt(keyItem.encryptedKey);
 

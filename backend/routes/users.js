@@ -706,8 +706,31 @@ module.exports = function (db, io) {
             const { status } = req.body;
             if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID không hợp lệ' });
 
-            const newStatus = status ? status.toUpperCase() : 'ACTIVE';
-            await users.updateOne({ _id: new ObjectId(id) }, { $set: { status: newStatus, updatedAt: new Date() } });
+            // Kiểm giá trị TRƯỚC khi ghi.
+            //
+            // Bản cũ ghi thẳng giá trị client gửi. $jsonSchema của collection
+            // users (db/schema.js dòng 89) chỉ nhận ACTIVE / INACTIVE /
+            // SUSPENDED, nên một giá trị lạ bị validator chặn ở tầng database và
+            // nổi lên thành HTTP 500 — lỗi nhập liệu mà giao diện không hiện
+            // được lý do (kiểm thử 02.3).
+            const ALLOWED_STATUS = ['ACTIVE', 'INACTIVE', 'SUSPENDED'];
+            const newStatus = status ? String(status).toUpperCase() : 'ACTIVE';
+            if (!ALLOWED_STATUS.includes(newStatus)) {
+                return res.status(400).json({
+                    error: `Trạng thái không hợp lệ: chỉ nhận ${ALLOWED_STATUS.join(' / ')}`,
+                    field: 'status',
+                });
+            }
+
+            const upd = await users.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { status: newStatus, updatedAt: new Date() } },
+            );
+            // updateOne không khớp vẫn trả thành công, nên phải tự kiểm: trước
+            // đây đổi trạng thái một id không tồn tại cũng nhận 200.
+            if (upd.matchedCount === 0) {
+                return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+            }
 
             res.json({ message: `Đã đổi trạng thái tài khoản thành ${newStatus}`, id, status: newStatus });
         } catch (err) {

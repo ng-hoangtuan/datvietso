@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { io, Socket } from 'socket.io-client'
-import { API_BASE, socketUrl } from '@/utils/api'
+import { API_BASE, authHeader, socketUrl } from '@/utils/api'
 import { vnIncludes } from '@/utils/vnSearch'
 
 export type GroupRole = 'owner' | 'admin' | 'member'
@@ -266,6 +266,17 @@ export const useChatStore = defineStore('chat', () => {
   const totalUnread = computed(() => chatRooms.value.reduce((n, r) => n + (r.unreadCount || 0), 0))
   const totalMentions = computed(() => chatRooms.value.reduce((n, r) => n + (r.mentionCount || 0), 0))
 
+  // Badge trên sidebar và khay thông báo header do useNotificationCenterStore
+  // giữ, vốn chỉ là ảnh chụp HTTP mỗi 45 giây. Thay vì gọi tay ở từng chỗ sửa
+  // unreadCount (mở phòng, nhận tin, socket từ tab khác), đẩy một lần ở đây:
+  // hễ tổng số chưa đọc đổi là badge đổi theo ngay, khỏi chờ nhịp polling.
+  // Dùng import động để tránh vòng lặp import useChatStore -> notif -> auth -> useChatStore.
+  watch(totalUnread, async () => {
+    const mod = await import('@/stores/useNotificationCenterStore')
+
+    mod.useNotificationCenterStore().syncChatRooms(chatRooms.value)
+  })
+
   // Typing users trong phòng hiện tại
   const currentTypingUsers = computed(() =>
     (typingMap.value[String(activeRoomId.value)] || []).filter(name => name !== currentUser.value.name))
@@ -336,9 +347,23 @@ export const useChatStore = defineStore('chat', () => {
     activeRoom.value.members.filter(m => String(m.userId) !== String(currentUser.value.userId)))
 
   /** fetch + báo lỗi gọn, thay cho try/catch lặp lại ở mỗi hàm. */
+  /**
+   * Mọi lời gọi REST của chat đi qua đây, nên chèn header Authorization ở đúng
+   * một chỗ này là đủ cho cả store.
+   *
+   * Cần từ khi backend gắn requireActor lên /api/chat (server.js): trước đây
+   * nhiều endpoint chat không kèm danh tính nào — ví dụ GET /chat/tags — nên
+   * request ẩn danh vẫn đọc được dữ liệu. Những chỗ đã gửi `?userId=` vẫn chạy
+   * như cũ, header chỉ bổ sung thêm.
+   */
   const request = async (url: string, init?: RequestInit) => {
     try {
-      const res = await fetch(url, init)
+      const headers = {
+        ...authHeader(),
+        ...((init?.headers as Record<string, string>) || {}),
+      }
+
+      const res = await fetch(url, { ...init, headers })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
         lastError.value = (data && data.error) || `Lỗi ${res.status}`
@@ -703,6 +728,14 @@ export const useChatStore = defineStore('chat', () => {
       socket.on('conversation_read', ({ conversationId }: any) => {
         const room = chatRooms.value.find(r => String(r.id) === String(conversationId))
         if (room) {
+          room.unreadCount = 0
+          room.mentionCount = 0
+        }
+      })
+
+      // Nút "Đọc hết" ở khay thông báo (có thể bấm từ tab khác) -> xoá hết badge
+      socket.on('all_conversations_read', () => {
+        for (const room of chatRooms.value) {
           room.unreadCount = 0
           room.mentionCount = 0
         }

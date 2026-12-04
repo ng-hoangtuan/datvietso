@@ -30,12 +30,23 @@ module.exports = function calendarRoutes(db, io) {
           return next();
         }
       }
-      // Fallback lấy admin user nếu token rỗng hoặc môi trường dev
-      const defaultUser = await userColl.findOne({ role: 'SUPER_ADMIN' }) || await userColl.findOne({});
-      if (defaultUser) {
-        req.user = { id: defaultUser._id, name: defaultUser.fullName, role: defaultUser.role, email: defaultUser.email };
-        return next();
+      // Không còn nhánh "rơi về SUPER_ADMIN nếu token rỗng". Nhánh đó biến mọi
+      // request ẩn danh thành tài khoản quản trị cao nhất, giống lỗi ở
+      // routes/crm.js (kiểm thử 04.10). Giao diện lịch đã gửi Bearer token qua
+      // tokenHeader() trong stores/useCalendarStore.ts, nên không ai cần nó.
+      //
+      // Vẫn nhận thêm x-user-id / actorId / userId vì một vài chỗ gọi của hệ
+      // thống dùng quy ước đó thay vì header Authorization.
+      const altId = req.headers['x-user-id'] || req.query.actorId || req.query.userId
+        || (req.body && (req.body.actorId || req.body.userId));
+      if (altId && ObjectId.isValid(String(altId))) {
+        const u2 = await userColl.findOne({ _id: new ObjectId(String(altId)) });
+        if (u2) {
+          req.user = { id: u2._id, name: u2.fullName, role: u2.role, email: u2.email || null };
+          return next();
+        }
       }
+
       return res.status(401).json({ error: 'Cần đăng nhập để thực hiện thao tác này' });
     } catch (err) {
       return next(err);

@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import NavItems from '@/layouts/components/NavItems.vue'
 import logo from '@images/logo.svg?raw'
 import VerticalNavLayout from '@layouts/components/VerticalNavLayout.vue'
-import { useNotificationCenterStore } from '@/stores/useNotificationCenterStore'
+import { useNotificationCenterStore, type UnifiedNotification } from '@/stores/useNotificationCenterStore'
 
 // Components
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue'
@@ -22,6 +22,17 @@ const displayedNotifications = computed(() => {
   }
   return notifStore.allNotifications
 })
+
+// Bấm vào một dòng thông báo bảo hành thì coi như đã xem -> badge giảm ngay.
+// Thông báo trò chuyện thì không, vì chỉ mới mở trang /chat chứ chưa đọc phòng nào;
+// useChatStore.markRoomRead mới là chỗ tắt badge của phòng đó.
+const onNotifClick = (item: UnifiedNotification) => {
+  isAlertMenuOpen.value = false
+  if (item.category !== 'chat') notifStore.markWarrantyRead(item.rawId || item.id)
+}
+
+const markAllWarranty = () => notifStore.markAllWarrantyRead()
+const markAllChat = () => notifStore.markAllChatRead()
 
 const getNotifIcon = (category: string, severity: string) => {
   if (category === 'chat') return 'ri-wechat-line'
@@ -134,6 +145,30 @@ onUnmounted(() => {
               </VChip>
             </div>
 
+            <!-- Nút đọc hết cho từng nhóm -->
+            <div class="px-3 py-1 border-b d-flex gap-1 flex-wrap">
+              <VBtn
+                variant="text"
+                color="error"
+                size="x-small"
+                prepend-icon="ri-check-double-line"
+                :disabled="notifStore.warrantyTotalCount === 0"
+                @click="markAllWarranty"
+              >
+                Đọc hết bảo hành
+              </VBtn>
+              <VBtn
+                variant="text"
+                color="primary"
+                size="x-small"
+                prepend-icon="ri-check-double-line"
+                :disabled="notifStore.chatUnreadTotal === 0"
+                @click="markAllChat"
+              >
+                Đọc hết trò chuyện
+              </VBtn>
+            </div>
+
             <VCardText class="pa-0" style="max-height: 360px; overflow-y: auto;">
               <div v-if="displayedNotifications.length === 0" class="text-center py-8 text-medium-emphasis">
                 <VIcon icon="ri-checkbox-circle-line" color="success" size="38" class="mb-2" />
@@ -147,7 +182,7 @@ onUnmounted(() => {
                   :key="item.id"
                   class="border-b px-4 py-2 cursor-pointer"
                   :to="item.to"
-                  @click="isAlertMenuOpen = false"
+                  @click="onNotifClick(item)"
                 >
                   <template #prepend>
                     <VAvatar :color="item.severity" variant="tonal" size="34" class="mr-3">

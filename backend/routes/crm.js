@@ -60,9 +60,20 @@ module.exports = function (db, io) {
       if (!u && email) {
         u = await usersColl.findOne({ email: new RegExp(`^${escapeRx(email)}$`, 'i') });
       }
-      if (!u) {
-        u = (await usersColl.findOne({ role: 'SUPER_ADMIN' })) || (await usersColl.findOne({}));
-      }
+      // KHÔNG rơi về SUPER_ADMIN khi không giải được danh tính.
+      //
+      // Trước đây chỗ này có hai dòng:
+      //     u = (await usersColl.findOne({ role: 'SUPER_ADMIN' }))
+      //         || (await usersColl.findOne({}));
+      // nên một request KHÔNG kèm token nào cũng được gán danh tính tài khoản
+      // quản trị cao nhất. Hệ quả: khách ẩn danh đọc được toàn bộ đầu mối,
+      // thương vụ, khách hàng và giá trị pipeline với quyền quản lý — kiểm thử
+      // 04.10 bắt được GET /api/crm/deals trả 200 khi không đăng nhập.
+      //
+      // Ba nguồn danh tính phía trên (token Bearer, header x-user-id, query
+      // actorId) đã bao hết các cách giao diện đang gọi, nên không cần nhánh
+      // dự phòng nào. Token trỏ tới user không còn tồn tại cũng rơi vào đây và
+      // nhận 401, thay vì âm thầm thành SUPER_ADMIN.
       if (!u) return res.status(401).json({ error: 'Vui lòng đăng nhập để sử dụng phân hệ CRM' });
 
       req.user = {
@@ -548,6 +559,11 @@ module.exports = function (db, io) {
       let assigned = 0;
       let rrIdx = 0;
 
+      // Số lượt mỗi quy tắc đã dùng trong lượt chạy này. Khoá là chính đối tượng
+      // quy tắc (tham chiếu ổn định trong suốt vòng lặp), giá trị là số lượt —
+      // dùng để ghi database MỘT lần ở cuối thay vì mỗi lượt một lệnh.
+      const ruleUse = new Map();
+
       for (const lead of pendingLeads) {
         let chosenUserId = null;
         for (const r of rules) {
@@ -562,10 +578,18 @@ module.exports = function (db, io) {
               const units = Math.max(1, Number(m.allocationUnit) || 1);
               for (let k = 0; k < units; k++) expanded.push(m.userId);
             }
+            // Chỉ số xoay vòng phải tăng NGAY trong bộ nhớ.
+            //
+            // Bản cũ đọc r.lastIndex từ mảng `rules` nạp một lần ở đầu hàm, rồi
+            // chỉ $inc xuống database. Giá trị trong bộ nhớ không đổi, nên suốt
+            // một lượt chạy chỉ số đứng tại chỗ và mọi đầu mối khớp quy tắc đó
+            // rơi vào đúng một người: 4/5 quy tắc dồn hết việc cho một người dù
+            // đã khai 2-3 thành viên kèm trọng số (kiểm thử 08.1).
             const pick = expanded[(r.lastIndex || 0) % expanded.length];
             if (ObjectId.isValid(pick)) {
               chosenUserId = new ObjectId(pick);
-              await leadRulesColl.updateOne({ _id: r._id }, { $inc: { lastIndex: 1, assignedCount: 1 } });
+              r.lastIndex = (r.lastIndex || 0) + 1;
+              ruleUse.set(r, (ruleUse.get(r) || 0) + 1);
               break;
             }
           }
@@ -579,6 +603,14 @@ module.exports = function (db, io) {
           assigned += 1;
         }
       }
+
+      // Ghi lại chỉ số xoay vòng: một lệnh cho mỗi quy tắc đã dùng, $inc theo số
+      // lượt. Dùng $inc chứ không $set để hai lượt chạy song song vẫn cộng dồn
+      // đúng thay vì ghi đè nhau.
+      await Promise.all([...ruleUse.entries()].map(([r, n]) => leadRulesColl.updateOne(
+        { _id: r._id },
+        { $inc: { lastIndex: n, assignedCount: n } },
+      )));
 
       res.json({ assignedCount: assigned, message: `Đã phân bổ tự động ${assigned} khách hàng tiềm năng theo quy tắc năng lực!` });
     } catch (err) {

@@ -1227,9 +1227,13 @@ module.exports = function (db, io) {
         });
     }));
 
-    // 22. GET /api/assets/warranty/summary — Tổng hợp thông báo bảo hành (Phần cứng + Phần mềm) cho Header & Sidebar
-    router.get('/warranty/summary', handle(async (req, res) => {
-        await requireActor(req);
+    /**
+     * Tính danh sách cảnh báo bảo hành đang hiệu lực.
+     *
+     * Tách khỏi handler vì nút "Đọc hết" (POST /warranty/read) cũng cần biết
+     * hiện có những id nào để đánh dấu, thay vì bắt client gửi lên cả danh sách.
+     */
+    async function buildWarrantyAlerts() {
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         const horizon = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000);
@@ -1301,12 +1305,92 @@ module.exports = function (db, io) {
             })),
         ];
 
+        return { hardwareAlerts, softwareAlerts };
+    }
+
+    /** Tập id cảnh báo bảo hành mà người này đã đọc. */
+    async function warrantyReadIdsOf(actorId) {
+        const u = await users.findOne({ _id: actorId }, { projection: { warrantyReadIds: 1 } });
+
+        return new Set(((u && u.warrantyReadIds) || []).map(String));
+    }
+
+    // 22. GET /api/assets/warranty/summary — Tổng hợp thông báo bảo hành (Phần cứng + Phần mềm) cho Header & Sidebar
+    //
+    // Cảnh báo bảo hành được TÍNH RA từ ngày hết hạn chứ không phải bản ghi
+    // thông báo, nên trước đây không có khái niệm "đã đọc": badge không bao giờ
+    // giảm dù người dùng đã xem. Nay mỗi cảnh báo mang thêm `isRead`, và
+    // response có thêm số CHƯA đọc để giao diện hiện badge theo đó.
+    router.get('/warranty/summary', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { hardwareAlerts, softwareAlerts } = await buildWarrantyAlerts();
+        const read = await warrantyReadIdsOf(actor.id);
+        const withRead = (a) => ({ ...a, isRead: read.has(String(a.id)) });
+        const hw = hardwareAlerts.map(withRead);
+        const sw = softwareAlerts.map(withRead);
+        const unreadHw = hw.filter((a) => !a.isRead).length;
+        const unreadSw = sw.filter((a) => !a.isRead).length;
+
         res.json({
-            hardwareCount: hardwareAlerts.length,
-            softwareCount: softwareAlerts.length,
-            totalWarrantyCount: hardwareAlerts.length + softwareAlerts.length,
-            hardwareAlerts,
-            softwareAlerts,
+            // Giữ nguyên 3 trường cũ để chỗ nào còn dùng tổng số không bị hỏng
+            hardwareCount: hw.length,
+            softwareCount: sw.length,
+            totalWarrantyCount: hw.length + sw.length,
+            unreadHardwareCount: unreadHw,
+            unreadSoftwareCount: unreadSw,
+            unreadWarrantyCount: unreadHw + unreadSw,
+            hardwareAlerts: hw,
+            softwareAlerts: sw,
+        });
+    }));
+
+    // 22b. POST /api/assets/warranty/read — đánh dấu đã đọc cảnh báo bảo hành
+    //
+    //   { ids: ['...'] }  đánh dấu từng cảnh báo (bấm vào một dòng thông báo)
+    //   { all: true }     nút "Đọc hết"
+    //
+    // Nhánh `all` GHI THAY cả mảng thay vì cộng thêm, nên nó dọn luôn id của
+    // những cảnh báo đã hết hiệu lực — mảng không phình to theo thời gian.
+    router.post('/warranty/read', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const body = req.body || {};
+        let marked;
+
+        if (body.all) {
+            const live = await buildWarrantyAlerts();
+            marked = [...live.hardwareAlerts, ...live.softwareAlerts].map((a) => String(a.id));
+            await users.updateOne(
+                { _id: actor.id },
+                { $set: { warrantyReadIds: marked, updatedAt: new Date() } },
+            );
+        } else {
+            marked = (Array.isArray(body.ids) ? body.ids : [body.id])
+                .filter(Boolean).map(String);
+            if (!marked.length) {
+                throw new AssetError('Cần truyền ids (mảng) hoặc all: true', 400);
+            }
+            await users.updateOne(
+                { _id: actor.id },
+                {
+                    $addToSet: { warrantyReadIds: { $each: marked } },
+                    $set: { updatedAt: new Date() },
+                },
+            );
+        }
+
+        const { hardwareAlerts, softwareAlerts } = await buildWarrantyAlerts();
+        const read = await warrantyReadIdsOf(actor.id);
+        const unreadHw = hardwareAlerts.filter((a) => !read.has(String(a.id))).length;
+        const unreadSw = softwareAlerts.filter((a) => !read.has(String(a.id))).length;
+
+        res.json({
+            message: body.all
+                ? 'Đã đánh dấu đã đọc toàn bộ thông báo bảo hành'
+                : `Đã đánh dấu đã đọc ${marked.length} thông báo`,
+            readCount: marked.length,
+            unreadHardwareCount: unreadHw,
+            unreadSoftwareCount: unreadSw,
+            unreadWarrantyCount: unreadHw + unreadSw,
         });
     }));
 
