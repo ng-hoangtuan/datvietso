@@ -917,7 +917,7 @@ module.exports = function (db, io) {
 
     // =======================================================================
     // QUẢN LÝ BẢO HÀNH PHẦN CỨNG (Hardware Warranty Management)
-    // Theo yêu cầu Docs/20261130.md:
+    // Theo yêu cầu Docs/tham-khao/20261130.md:
     // - Tất cả tài khoản đều có thể vào xem.
     // - Thêm / Sửa / Xóa thủ công, hỗ trợ Import và Export Excel.
     // - Giới hạn 3 ngày: Chỉ cho phép Sửa/Xóa trong 3 ngày kể từ lúc tạo.

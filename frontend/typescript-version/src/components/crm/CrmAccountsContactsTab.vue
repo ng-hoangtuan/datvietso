@@ -238,7 +238,7 @@ const runEnrich = async () => {
       </div>
     </VCard>
 
-    <!-- FULLSCREEN ACCOUNT 360° + SƠ ĐỒ CẤU TRÚC SVG + LÀM GIÀU DỮ LIỆU (Docs/relationship.md) -->
+    <!-- FULLSCREEN ACCOUNT 360° + SƠ ĐỒ CẤU TRÚC SVG + LÀM GIÀU DỮ LIỆU (Docs/tham-khao/relationship.md) -->
     <VDialog v-model="isAccountModal" fullscreen scrollable>
       <VCard v-if="activeAccount" class="account-dialog-shell">
         <div class="d-flex align-center justify-space-between px-5 py-3 border-b bg-surface flex-shrink-0">
@@ -337,7 +337,7 @@ const runEnrich = async () => {
               </VCol>
             </VRow>
 
-            <!-- 2. CẤU TRÚC — SƠ ĐỒ TỔ CHỨC & RA QUYẾT ĐỊNH (SVG + KÉO THẢ + ZOOM CHUẨN Docs/relationship.md) -->
+            <!-- 2. CẤU TRÚC — SƠ ĐỒ TỔ CHỨC & RA QUYẾT ĐỊNH (SVG + KÉO THẢ + ZOOM CHUẨN Docs/tham-khao/relationship.md) -->
             <CrmAccountOrgChart
               v-else-if="accountSection === 'TREE'"
               :account="activeAccount.account"

@@ -975,7 +975,7 @@ const COLLECTIONS = [
     ],
   },
 
-  // 22. permissions — Danh mục toàn bộ mã quyền hành động nhỏ nhất (Docs/permission.md)
+  // 22. permissions — Danh mục toàn bộ mã quyền hành động nhỏ nhất (Docs/tham-khao/permission.md)
   {
     name: 'permissions',
     replaces: ['permissions'],
@@ -996,7 +996,7 @@ const COLLECTIONS = [
     ],
   },
 
-  // 23. roles — Các nhóm quyền mẫu (Template) áp dụng nhanh (Docs/permission.md)
+  // 23. roles — Các nhóm quyền mẫu (Template) áp dụng nhanh (Docs/tham-khao/permission.md)
   {
     name: 'roles',
     replaces: ['roles', 'role_permissions'],
@@ -1016,7 +1016,7 @@ const COLLECTIONS = [
     ],
   },
 
-  // 24. userPermissions — Bảng quyết định thực tế lưu quyền riêng & lịch sử cấp quyền (Docs/permission.md)
+  // 24. userPermissions — Bảng quyết định thực tế lưu quyền riêng & lịch sử cấp quyền (Docs/tham-khao/permission.md)
   {
     name: 'userPermissions',
     replaces: ['user_permissions'],

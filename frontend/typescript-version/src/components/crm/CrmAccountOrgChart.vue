@@ -54,7 +54,7 @@ const NODE_H_PERSON = 104
 const NODE_H_UNIT = 88
 const getNodeH = (n: OrgNode) => (n.kind === 'PERSON' ? NODE_H_PERSON : NODE_H_UNIT)
 
-// Trạng thái giao diện chuẩn Docs/relationship.md
+// Trạng thái giao diện chuẩn Docs/tham-khao/relationship.md
 const chartSubTab = ref<'ORG_CHART' | 'ACTIVITIES'>('ORG_CHART')
 const showChartOnly = ref(false)
 const isEditMode = ref(true)

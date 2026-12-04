@@ -10,7 +10,7 @@ import {
 /**
  * Phân hệ Phân quyền & Vai trò theo phong cách Materio (Apps / Roles)
  * Dựa trên thiết kế: https://demos.themeselection.com/materio-vuetify-vuejs-admin-template/demo-1/apps/roles
- * Tuân thủ chuẩn PBAC & Data Scope theo Docs/permission.md
+ * Tuân thủ chuẩn PBAC & Data Scope theo Docs/tham-khao/permission.md
  */
 const store = usePermissionStore()
 
@@ -162,7 +162,7 @@ const toggleSelectAll = () => {
   }
 }
 
-// Tick / Bỏ tick từng quyền nhỏ nhất kèm Dependency check (Docs/permission.md 2.5)
+// Tick / Bỏ tick từng quyền nhỏ nhất kèm Dependency check (Docs/tham-khao/permission.md 2.5)
 const togglePerm = (code: string) => {
   const exists = formPermCodes.value.includes(code)
   let updated = [...formPermCodes.value]

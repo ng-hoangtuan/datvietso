@@ -214,12 +214,14 @@ trị, phải bật `credentials: 'include'` cho mọi lệnh `fetch` nếu dùn
 
 | File | Nội dung |
 |---|---|
-| [MONGODB.md](MONGODB.md) | Kiến trúc 20 collection, quy ước dữ liệu, nợ kỹ thuật |
-| [Docs/danh-gia-dac-ta-tai-san-so.md](Docs/danh-gia-dac-ta-tai-san-so.md) | Đánh giá đặc tả tài sản, những chỗ triển khai lệch và lý do |
+| [Docs/README.md](Docs/README.md) | **Mục lục toàn bộ tài liệu** — bắt đầu từ đây |
+| [Docs/chuc-nang/](Docs/chuc-nang/) | Mô tả từng chức năng và các thao tác, mỗi chức năng một file |
+| [Docs/cai-dat-server.md](Docs/cai-dat-server.md) | **Cài đặt & cấu hình server** — firewall, IP tĩnh, tự khởi động lại, bảng tra biến `.env` |
+| [Docs/tai-khoan-mau.md](Docs/tai-khoan-mau.md) | Tài khoản mẫu để đăng nhập thử |
 | [Docs/huong-dan-su-dung-quan-ly-tai-san.md](Docs/huong-dan-su-dung-quan-ly-tai-san.md) | Hướng dẫn thao tác phân hệ tài sản |
-| [Docs/huong-dan-trien-khai-may-server-vlan.md](Docs/huong-dan-trien-khai-may-server-vlan.md) | **Triển khai lên máy server trong VLAN nội bộ** — firewall, IP tĩnh, tự khởi động lại |
+| [MONGODB.md](MONGODB.md) | Kiến trúc collection, quy ước dữ liệu, nợ kỹ thuật |
 | [backend/tests/BAO-CAO-KIEM-THU.md](backend/tests/BAO-CAO-KIEM-THU.md) | Báo cáo kiểm thử: tốc độ, chịu tải, cân bằng việc, các điểm cần lưu ý |
-| [Docs/huong-dan-demo-qua-ngrok.md](Docs/huong-dan-demo-qua-ngrok.md) | Mở bản dùng thử cho khách qua Internet |
+| [Docs/tham-khao/](Docs/tham-khao/) | Đặc tả gốc và tài liệu tham khảo của khách |
 
 ## Lệnh hay dùng
 
@@ -241,6 +243,7 @@ Tầng đăng nhập hiện là **bản tạm, chưa dùng thật được**:
 3. Token `dvs_token_<id>_<timestamp>` **không có chữ ký** — sửa chuỗi là đăng
    nhập thành người khác
 
-Chỉ chạy trong mạng nội bộ tin cậy. Muốn mở ra ngoài, đọc
-[Docs/huong-dan-demo-qua-ngrok.md](Docs/huong-dan-demo-qua-ngrok.md) trước.
+Chỉ chạy trong mạng nội bộ tin cậy. Muốn mở ra ngoài thì phải đặt `DEMO_MODE=true`
+và `GATE_PASSWORD` trong `backend/.env` — xem
+[Docs/cai-dat-server.md](Docs/cai-dat-server.md) mục 10.
 Chi tiết ở [MONGODB.md](MONGODB.md) mục 7.

@@ -1,7 +1,11 @@
-# Hướng dẫn triển khai lên máy server chạy VLAN nội bộ
+# Hướng dẫn cài đặt & cấu hình server
 
-Dành cho người cài hệ thống lên một máy trong mạng nội bộ của khách, để các máy
-khác trong cùng VLAN mở trình duyệt là dùng được.
+Dành cho người cài hệ thống lên một máy — máy cá nhân để chạy thử, hoặc một máy
+trong mạng nội bộ của khách để các máy khác trong cùng VLAN mở trình duyệt là
+dùng được.
+
+Mục 1-5 là phần cài, mục 6-9 là phần đưa vào chạy ổn định trên máy khách,
+mục 10 là bảng tra cấu hình.
 
 **Máy người dùng không cần cài gì cả** — không Node, không npm, không cấu hình.
 Chỉ cần trình duyệt và một URL. Toàn bộ phần cài đặt nằm trên một máy duy nhất,
@@ -374,6 +378,89 @@ mật khẩu lần đầu. Xem mục "Cảnh báo bảo mật" trong `README.md`
 
 ---
 
+## 10. Tra cứu cấu hình
+
+### Toàn bộ biến trong `backend/.env`
+
+| Biến | Bắt buộc | Mặc định | Việc |
+|---|---|---|---|
+| `MONGO_URI` | **Có** | — | Chuỗi kết nối MongoDB. Thiếu thì backend dừng ngay với `Thiếu MONGO_URI trong .env` |
+| `ASSET_SECRET_KEY` | **Có** | — | Khoá AES-256-GCM (64 ký tự hex) mã hoá key bản quyền và mật khẩu tài khoản dùng chung. `npm run setup` tự sinh |
+| `MONGO_DB` | Không | `datvietso` | Tên database |
+| `PORT` | Không | `5000` | Cổng backend phục vụ API, Socket.IO, `/uploads` và trang web |
+| `DEMO_MODE` | Không | `false` | `true` tắt hai endpoint không nên mở ra Internet: `/api/auth/demo-accounts` (trả cả mật khẩu mặc định) và endpoint giải mã key bản quyền |
+| `GATE_PASSWORD` | Không | trống | Mã truy cập đặt **trước** trang đăng nhập. Để trống = tắt. Chỉ cần khi mở ra Internet |
+| `PUBLIC_URL` | Không | trống | Tiền tố cho URL tệp tải lên. Để trống thì URL là đường dẫn tương đối `/uploads/<file>` — **đúng cho mạng LAN**, đừng điền |
+| `MAX_UPLOAD_MB` | Không | `25` | Giới hạn dung lượng một tệp tải lên |
+| `ASSET_CRON_HOUR` | Không | `8` | Giờ chạy cron quét hạn bảo hành / bản quyền |
+
+Bốn biến chỉ dùng cho bộ kiểm thử, không cần đặt khi chạy thật:
+`TEST_HOST` · `TEST_PORT` · `PERF_SAMPLES` / `PERF_WARMUP` (số lần đo hiệu năng) ·
+`CONC_LEVELS` / `CONC_ROUNDS` (mức và số vòng kiểm tra đồng thời).
+
+### Biến của frontend
+
+Đặt trong `frontend/typescript-version/.env` nếu cần:
+
+| Biến | Mặc định | Việc |
+|---|---|---|
+| `VITE_API_URL` | trống | Địa chỉ backend. **Để trống** thì frontend gọi API cùng origin với trang đang mở — đây là lý do không phải sửa IP. Chỉ điền khi backend nằm ở máy khác |
+| `VITE_BACKEND_PORT` | đọc từ `backend/.env` | Cổng để vite proxy trỏ sang khi chạy chế độ dev. Tự đọc `PORT` trong `backend/.env`, không cần đặt |
+
+> Điền `VITE_API_URL` một địa chỉ cố định là **làm hỏng** khả năng chạy đa máy:
+> mọi máy sẽ gọi về đúng địa chỉ đó thay vì địa chỉ chúng đang mở.
+
+### Các cổng hệ thống dùng
+
+| Cổng | Tiến trình | Lắng nghe ở | Mở ra VLAN? |
+|---|---|---|---|
+| **5000** | backend Node (`npm start`) | `0.0.0.0` | **Có** — cổng duy nhất cần mở |
+| 5173 | vite dev server (`npm run dev`) | `0.0.0.0` | Chỉ khi chạy chế độ dev |
+| 27017 | MongoDB trong Docker | `127.0.0.1` | **Không** — đừng mở |
+
+Cổng 5000 gánh hết: API (`/api/*`), Socket.IO (`/socket.io/`), tệp tải lên
+(`/uploads/*`) và trang web (`dist/`). Vì vậy chạy `npm start` thì chỉ phải mở
+một cổng.
+
+Xem cổng nào đang bị chiếm:
+
+```powershell
+netstat -ano | findstr ":5000 :5173"
+```
+
+### Các lệnh npm
+
+Chạy trong `backend/`:
+
+| Lệnh | Việc |
+|---|---|
+| `npm run setup` | Tạo `backend/.env` từ `.env.example`, tự sinh `ASSET_SECRET_KEY`. Chạy lại vô hại |
+| `npm start` | Chạy backend ở chế độ phục vụ — **dùng cái này trên máy khách** |
+| `npm run dev` | Chạy backend có tự khởi động lại khi sửa code |
+| `npm run migrate` | Cập nhật schema và index |
+| `npm run seed:all` | Nạp lại dữ liệu mẫu từ đầu (xoá dữ liệu cũ) |
+| `npm run enrich` | Thêm dữ liệu nghiệp vụ lên dữ liệu đã có |
+| `npm test` | Chạy bộ kiểm thử |
+
+Chạy ở thư mục gốc:
+
+| Lệnh | Việc |
+|---|---|
+| `npm run setup` | Cài thư viện cho cả backend và frontend |
+| `npm run seed` · `npm run migrate` | Gọi lệnh tương ứng của backend |
+| `npm run migrate:fresh` | Dựng lại database từ đầu |
+| `npm run dev:backend` · `npm run dev:frontend` | Chạy từng phần ở chế độ dev |
+
+Build frontend — chạy trong `frontend/typescript-version/`:
+
+```powershell
+npm run build
+```
+
+Kết quả ra `frontend/typescript-version/dist/`, backend tự phục vụ thư mục này.
+
+---
+
 ## Tài liệu liên quan
 
 | File | Nội dung |
@@ -381,4 +468,7 @@ mật khẩu lần đầu. Xem mục "Cảnh báo bảo mật" trong `README.md`
 | `README.md` | Cài trên máy mới, lệnh hay dùng |
 | `MONGODB.md` | Kiến trúc collection, quy ước dữ liệu, nợ kỹ thuật |
 | `backend/tests/BAO-CAO-KIEM-THU.md` | Báo cáo kiểm thử, tốc độ, chịu tải, các điểm cần lưu ý |
+| `Docs/README.md` | Mục lục toàn bộ tài liệu |
+| `Docs/chuc-nang/` | Mô tả từng chức năng và các thao tác, mỗi chức năng một file |
+| `Docs/tai-khoan-mau.md` | Tài khoản mẫu để đăng nhập thử |
 | `Docs/huong-dan-su-dung-quan-ly-tai-san.md` | Hướng dẫn thao tác phân hệ tài sản |

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Nạp dữ liệu mẫu chuẩn cho phân hệ CRM B2B theo Docs/tabCRM.md & Docs/dacta_crm.md:
+ * Nạp dữ liệu mẫu chuẩn cho phân hệ CRM B2B theo Docs/tham-khao/tabCRM.md & Docs/tham-khao/dacta_crm.md:
  *  - 3 Quy trình (Pipelines) 7 giai đoạn tiếng Việt
  *  - 10 Khách hàng tiềm năng (Leads) đa nguồn + 3 Quy tắc phân bổ tự động
  *  - 8 Khách hàng tổ chức (Accounts) + 18 Liên hệ (Contacts) + Cây ra quyết định + Hồ sơ làm giàu
@@ -281,7 +281,7 @@ async function seedCrm() {
     { name: 'Báo cáo hiệu suất & Tỷ trọng giá trị theo Nhân sự (Quản lý)', metric: 'DEAL_VALUE', groupBy: 'OWNER', chartType: 'donut', allowedRoles: 'MANAGER', ownerId: admin._id, ownerName: admin.fullName, createdAt: daysAgo(2) },
   ]);
 
-  console.log('✔ Đã nạp thành công dữ liệu mẫu CRM B2B theo Docs/tabCRM.md & Docs/dacta_crm.md!');
+  console.log('✔ Đã nạp thành công dữ liệu mẫu CRM B2B theo Docs/tham-khao/tabCRM.md & Docs/tham-khao/dacta_crm.md!');
   await closeMongo();
 }
 
