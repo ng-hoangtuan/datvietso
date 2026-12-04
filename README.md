@@ -146,22 +146,48 @@ HMR không nạp lại file cấu hình.
 ### Phải mở firewall trên máy server
 
 Đây là chỗ hay làm mất thời gian nhất: code bind đúng `0.0.0.0` rồi nhưng
-Windows Firewall vẫn chặn, nên máy khác không vào được. Kiểm tra xem có rule nào
-đang **chặn** `node.exe` không (PowerShell quyền Administrator):
+Windows Firewall chặn gói tin trước khi Node nhìn thấy, nên máy khác không vào
+được. Code không sửa được chuyện này — thêm rule firewall là việc của quản trị
+máy, cần quyền Administrator.
+
+Dấu hiệu: từ chính máy server mở `http://localhost:5000` thì được, mà máy khác
+trong cùng mạng gõ `http://<IP máy server>:5000` thì treo rồi báo không kết nối
+được. Gói tin từ máy khác bị chặn, còn gói tin tự máy gọi vào chính nó đi qua
+loopback nên không bị lọc.
+
+Mọi lệnh dưới đây cần **PowerShell mở bằng Run as Administrator**.
+
+Bước 1 — xem có rule nào đang **chặn** `node.exe` không. Trình cài Node hay tạo
+sẵn hai rule Block (TCP và UDP) nếu lúc nào đó bấm "Cancel" ở hộp thoại
+"Windows Defender Firewall has blocked some features":
 
 ```powershell
-Get-NetFirewallRule -Direction Inbound | Where-Object { $_.DisplayName -match 'node' -and $_.Action -eq 'Block' }
+Get-NetFirewallRule -Direction Inbound | Where-Object { $_.DisplayName -match 'node' -and $_.Action -eq 'Block' } | Select-Object DisplayName, Profile, Enabled
 ```
 
-Có thì xoá, rồi mở đúng cổng cần dùng — rule Block luôn thắng rule Allow:
+Bước 2 — có thì phải xoá, **không thể bù bằng rule Allow**: trong Windows
+Firewall rule Block luôn thắng rule Allow, dù Allow tạo sau:
 
 ```powershell
 Get-NetFirewallRule -DisplayName 'Node.js JavaScript Runtime' | Where-Object Action -eq 'Block' | Remove-NetFirewallRule
 ```
 
+Bước 3 — mở đúng cổng cần dùng. `-Profile Any` + `-RemoteAddress LocalSubnet`
+cho phép mọi máy trong cùng mạng nội bộ, nhưng không mở ra Internet:
+
 ```powershell
-New-NetFirewallRule -DisplayName 'DatVietSo 5000' -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName 'DatVietSo 5000' -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Any -RemoteAddress LocalSubnet
 ```
+
+> **Đừng dùng `-Profile Private` một mình.** Windows gán mỗi mạng một hạng
+> (Public / Private / Domain), và mạng Wi-Fi mặc định thường là **Public** —
+> rule chỉ cho Private sẽ không có tác dụng. Xem hạng mạng hiện tại:
+>
+> ```powershell
+> Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
+> ```
+
+Chạy dev hai cổng thì mở thêm 5173 y hệt. Cách một cổng chỉ cần mở 5000.
 
 ### Chỉ đặt `VITE_API_URL` khi backend ở TÊN MIỀN KHÁC
 
