@@ -5,6 +5,7 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 // Toàn bộ dữ liệu nằm trên MongoDB. Không còn MySQL.
@@ -31,6 +32,27 @@ if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });
 }
 app.use('/uploads', express.static(uploadDir));
+
+/**
+ * Mọi địa chỉ IPv4 ngoài loopback của máy này, để in ra lúc khởi động.
+ *
+ * Bản cũ in cứng một IP (192.168.1.184). Đổi mạng hay chạy trên máy khác là log
+ * chỉ sai địa chỉ, ai đọc rồi gõ vào máy khác sẽ tưởng LAN hỏng.
+ */
+function lanAddresses() {
+    const out = [];
+
+    for (const nets of Object.values(os.networkInterfaces())) {
+        for (const net of nets || []) {
+            // 169.254.x.x là địa chỉ tự gán khi không lấy được DHCP, vô dụng ở đây
+            if (net.family === 'IPv4' && !net.internal && !String(net.address).startsWith('169.254')) {
+                out.push(net.address);
+            }
+        }
+    }
+
+    return out;
+}
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -69,9 +91,12 @@ app.post('/api/upload', (req, res, next) => uploadGuard(req, res, next), (req, r
         }
         if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-        // Lấy host từ request thay vì cứng localhost, để máy khác trong mạng LAN
-        // (hoặc frontend chạy ở domain khác) tải được file về.
-        const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+        // URL TƯƠNG ĐỐI theo mặc định: trình duyệt tự ghép với origin nó đang mở,
+        // nên file tải được dù máy khách vào bằng localhost, IP LAN hay tên miền.
+        // Bản cũ ghép `req.get('host')` — qua proxy của vite thì host là
+        // 127.0.0.1:5000 nên máy khác trong LAN không mở được file.
+        // Chỉ đặt PUBLIC_URL khi file nằm ở tên miền khác (CDN, S3...).
+        const base = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
         res.json({
             url: `${base}/uploads/${req.file.filename}`,
             filename: req.file.originalname,
@@ -513,7 +538,9 @@ async function start() {
     server.listen(PORT, '0.0.0.0', () => {
         console.log(`Server is running on port ${PORT}`);
         console.log(`  Local:   http://localhost:${PORT}`);
-        console.log(`  Network: http://192.168.1.184:${PORT}`);
+        for (const addr of lanAddresses()) {
+            console.log(`  Network: http://${addr}:${PORT}`);
+        }
         console.log('  MongoDB: Đã kết nối cơ sở dữ liệu (nhân sự, tài sản, chat, lịch, phân quyền)');
         console.log(`  Upload: tối đa ${MAX_UPLOAD_MB}MB/tệp -> ${uploadDir} (cần đăng nhập)`);
         console.log(hasFrontend

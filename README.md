@@ -102,6 +102,74 @@ cd frontend/typescript-version; npm run dev
 
 Mở <http://localhost:5173>. Đăng nhập `DVS-001`, mật khẩu `123456`.
 
+## Chạy trên máy server của khách (mạng LAN / VLAN)
+
+**Không cần cấu hình IP ở bất cứ đâu.** Frontend gọi API **cùng origin với trang
+đang mở**, nên máy nào mở bằng địa chỉ gì thì request đi về đúng địa chỉ đó.
+
+### Cách khuyến nghị: một cổng duy nhất
+
+```bash
+cd frontend/typescript-version; npm run build
+```
+
+```bash
+cd backend; npm start
+```
+
+Backend tự phục vụ `dist/`, nên chỉ có **một cổng** (mặc định 5000) cần mở.
+Lúc khởi động nó in ra đủ mọi địa chỉ máy khác gõ được:
+
+```
+Local:   http://localhost:5000
+Network: http://192.168.4.214:5000
+```
+
+Máy khác trong mạng mở `http://<IP máy server>:5000` là xong. Đổi `PORT` trong
+`backend/.env` cũng không phải sửa gì thêm.
+
+### Cách còn lại: chạy dev hai cổng
+
+```bash
+cd backend; npm run dev
+```
+
+```bash
+cd frontend/typescript-version; npm run dev
+```
+
+Máy khác mở `http://<IP máy server>:5173`. Vite chuyển tiếp `/api`, `/uploads`
+và `/socket.io` sang backend (đọc `PORT` từ `backend/.env`), nên trình duyệt
+vẫn chỉ thấy một origin. **Sửa `vite.config.ts` thì phải khởi động lại vite**,
+HMR không nạp lại file cấu hình.
+
+### Phải mở firewall trên máy server
+
+Đây là chỗ hay làm mất thời gian nhất: code bind đúng `0.0.0.0` rồi nhưng
+Windows Firewall vẫn chặn, nên máy khác không vào được. Kiểm tra xem có rule nào
+đang **chặn** `node.exe` không (PowerShell quyền Administrator):
+
+```powershell
+Get-NetFirewallRule -Direction Inbound | Where-Object { $_.DisplayName -match 'node' -and $_.Action -eq 'Block' }
+```
+
+Có thì xoá, rồi mở đúng cổng cần dùng — rule Block luôn thắng rule Allow:
+
+```powershell
+Get-NetFirewallRule -DisplayName 'Node.js JavaScript Runtime' | Where-Object Action -eq 'Block' | Remove-NetFirewallRule
+```
+
+```powershell
+New-NetFirewallRule -DisplayName 'DatVietSo 5000' -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Private
+```
+
+### Chỉ đặt `VITE_API_URL` khi backend ở TÊN MIỀN KHÁC
+
+Ví dụ frontend ở `app.datvietso.vn` còn API ở `api.datvietso.vn`. Trong mạng
+LAN thì **để trống** — đặt vào là mất tính "không cần cấu hình". Khi đặt giá
+trị, phải bật `credentials: 'include'` cho mọi lệnh `fetch` nếu dùng
+`GATE_PASSWORD`, vì cookie cổng vào không tự gửi kèm request khác origin.
+
 ## Gặp lỗi
 
 | Lỗi | Nguyên nhân |
@@ -112,7 +180,9 @@ Mở <http://localhost:5173>. Đăng nhập `DVS-001`, mật khẩu `123456`.
 | `MongoServerSelectionError` | Docker chưa chạy, hoặc chưa `docker compose up -d` |
 | `Thiếu ASSET_SECRET_KEY` | Chưa chạy `npm run setup` — bước 4 |
 | `EADDRINUSE: port 5000` | Còn tiến trình cũ: `netstat -ano \| findstr :5000` rồi `taskkill /PID <pid> /F` |
-| Trang trắng, không có dữ liệu | Backend chưa chạy, hoặc chạy khác cổng 5000 |
+| Trang trắng, không có dữ liệu | Backend chưa chạy |
+| Máy khác trong LAN không vào được | Windows Firewall đang chặn `node.exe` — xem mục "Chạy trên máy server của khách" |
+| LAN vào được trang nhưng API lỗi / chat không realtime | Đang chạy dev mà chưa khởi động lại vite sau khi sửa `vite.config.ts` |
 
 ## Tài liệu
 

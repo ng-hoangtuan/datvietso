@@ -79,8 +79,6 @@ module.exports = async function run(db, R = new Report('API trò chuyện & lị
   const convColl = db.collection('conversations');
   const raUid = String(admin.id);
   const snapshot = await convColl.find({ 'members.userId': raUid }, { projection: { members: 1 } }).toArray();
-  const userBefore = await db.collection('users')
-    .findOne({ _id: oid(raUid) }, { projection: { chatReadAllAt: 1, chatReadMarks: 1 } });
 
   const sumUnread = async () => {
     const r = await H.get(`/api/chat/conversations?userId=${raUid}`, { token: admin.token });
@@ -88,13 +86,19 @@ module.exports = async function run(db, R = new Report('API trò chuyện & lị
     return rows(r, 'conversations').reduce((n, c) => n + Number(c.unreadCount || 0), 0);
   };
 
-  // Số nguyên trạng, để cuối phần này so lại sau khi phục hồi
+  // `chatReadAllAt` và `chatReadMarks` do chính phần kiểm thử này sinh ra, không
+  // phải dữ liệu seed, nên luôn xoá trước khi đo và xoá lại khi xong. Trước đây
+  // phần này chụp rồi phục hồi y nguyên hai trường đó — một lần chạy bị cắt
+  // giữa đường là trạng thái bẩn nằm lại mãi, và mọi lần chạy sau đều trung
+  // thành giữ lại cái bẩn đó, làm phép kiểm thử "có phòng còn tin chưa đọc" ở
+  // trên hỏng mà không rõ vì sao.
+  const clearReadFlags = () => db.collection('users')
+    .updateOne({ _id: oid(raUid) }, { $unset: { chatReadAllAt: '', chatReadMarks: '' } });
+
+  await clearReadFlags();
+
   const raOriginal = await sumUnread();
-
-  // Xoá mốc đã đọc để phần kiểm thử bắt đầu từ trạng thái sạch
-  await db.collection('users').updateOne({ _id: oid(raUid) }, { $unset: { chatReadAllAt: '', chatReadMarks: '' } });
-
-  const raBefore = await sumUnread();
+  const raBefore = raOriginal;
 
   // Quản trị viên xem được kênh hỗ trợ khách hàng mà KHÔNG nằm trong members[].
   // Ở đó không có members[].lastReadAt nào để dời, nên trước đây mở phòng xong
@@ -138,15 +142,7 @@ module.exports = async function run(db, R = new Report('API trò chuyện & lị
   R.check(raAnon.status === 401, 'POST /chat/conversations/read-all ẩn danh -> 401', `HTTP ${raAnon.status}`);
 
   // Phục hồi mốc đã đọc để dữ liệu demo vẫn còn tin chưa đọc
-  const restore = {};
-  if (userBefore && userBefore.chatReadAllAt) restore.chatReadAllAt = userBefore.chatReadAllAt;
-  if (userBefore && userBefore.chatReadMarks) restore.chatReadMarks = userBefore.chatReadMarks;
-  await db.collection('users').updateOne({ _id: oid(raUid) }, {
-    $unset: { chatReadAllAt: '', chatReadMarks: '' },
-  });
-  if (Object.keys(restore).length) {
-    await db.collection('users').updateOne({ _id: oid(raUid) }, { $set: restore });
-  }
+  await clearReadFlags();
   for (const c of snapshot) {
     const mine = (c.members || []).find((m) => String(m.userId) === raUid);
     await convColl.updateOne(

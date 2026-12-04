@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
@@ -8,6 +9,31 @@ import vuetify from 'vite-plugin-vuetify'
 import svgLoader from 'vite-svg-loader'
 
 // https://vitejs.dev/config/
+/**
+ * Cổng backend, chỉ dùng cho proxy của dev server.
+ *
+ * Đọc thẳng PORT trong `backend/.env` để đổi cổng một chỗ là đủ — trước đây
+ * cổng 5000 bị chôn ở cả `vite.config.ts` và `src/utils/api.ts`, đổi PORT là
+ * frontend gọi sai cổng mà không báo lỗi gì rõ ràng.
+ */
+const backendPort = (() => {
+  if (process.env.VITE_BACKEND_PORT) return Number(process.env.VITE_BACKEND_PORT)
+
+  try {
+    const raw = readFileSync(fileURLToPath(new URL('../../backend/.env', import.meta.url)), 'utf8')
+    const hit = raw.match(/^\s*PORT\s*=\s*(\d+)/m)
+
+    if (hit) return Number(hit[1])
+  }
+  catch {
+    // Không có backend/.env (ví dụ build riêng frontend) thì dùng mặc định
+  }
+
+  return 5000
+})()
+
+const backendTarget = `http://127.0.0.1:${backendPort}`
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -53,14 +79,20 @@ export default defineConfig({
     },
   },
   server: {
+    // 0.0.0.0 để máy khác trong mạng LAN mở được bằng IP của máy này
     host: '0.0.0.0',
     port: 5173,
     cors: true,
+
+    // Trình duyệt chỉ nói chuyện với MỘT origin (chính trang này), vite chuyển
+    // tiếp sang backend. Nhờ vậy `src/utils/api.ts` không cần biết IP hay cổng
+    // của backend, và cookie cổng vào không bị rơi vì khác origin.
     proxy: {
-      '/api': {
-        target: 'http://localhost:5000',
-        changeOrigin: true,
-      },
+      '/api': { target: backendTarget },
+      '/uploads': { target: backendTarget },
+
+      // ws: true là bắt buộc, nếu không Socket.IO chỉ chạy được polling
+      '/socket.io': { target: backendTarget, ws: true },
     },
   },
   build: {

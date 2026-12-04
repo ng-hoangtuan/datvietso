@@ -1,35 +1,30 @@
 /**
  * Gốc URL của backend, dùng chung cho mọi store và component.
  *
- * Trước đây mỗi file tự khai một hằng số riêng; `useAuthStore` lỡ hard-code
- * `http://localhost:5000` nên chạy backend ở cổng khác là đăng nhập hỏng trong
- * khi phần còn lại vẫn chạy — lỗi chỉ lộ ra lúc deploy.
+ * MẶC ĐỊNH LÀ CHUỖI RỖNG — nghĩa là gọi API **cùng origin với trang đang mở**.
+ * Nhờ vậy không cần cấu hình IP ở bất cứ đâu: máy nào mở trang bằng địa chỉ gì
+ * thì request đi về đúng địa chỉ đó.
  *
- * Đặt `VITE_API_URL` trong `.env` của frontend khi backend không nằm ở
- * localhost:5000, ví dụ:
+ *   - Chạy thật trên máy server của khách: backend phục vụ luôn `dist/` nên
+ *     frontend và API cùng một cổng, cùng origin.
+ *   - Chạy dev: vite chuyển tiếp `/api`, `/uploads`, `/socket.io` sang backend
+ *     (xem `proxy` trong vite.config.ts), nên trình duyệt vẫn chỉ thấy một origin.
+ *
+ * Trước đây hàm này tự ghép `http://<hostname>:5000`. Cách đó chạy được trong
+ * mạng LAN nhưng chôn cứng cổng 5000, và vì khác origin với trang nên cookie
+ * cổng vào (`dvs_gate`) không được gửi kèm — bật GATE_PASSWORD là mọi API trả 401.
+ *
+ * Chỉ đặt `VITE_API_URL` khi backend nằm ở TÊN MIỀN KHÁC hẳn, ví dụ:
  *   VITE_API_URL=https://api.datvietso.vn
  */
-/**
- * Chuỗi rỗng = CÙNG ORIGIN: dùng khi backend phục vụ luôn frontend đã build
- * (một cổng duy nhất, cần cho ngrok).
- *
- * Tự động nhận diện hostname từ trình duyệt (localhost, 192.168.x.x, 10.x.x.x...)
- * để các thiết bị khác trong cùng mạng LAN / VLAN truy cập được backend mà không cần cấu hình thủ công.
- */
 const resolveApiBase = (): string => {
-  // 1. Ưu tiên VITE_API_URL nếu được cấu hình rõ ràng trong .env
-  if (import.meta.env.VITE_API_URL !== undefined) {
-    return import.meta.env.VITE_API_URL
-  }
+  const explicit = import.meta.env.VITE_API_URL
 
-  // 2. Nhận diện dynamic hostname từ trình duyệt khi truy cập qua mạng LAN/VLAN
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    const proto = window.location.protocol || 'http:'
-    const host = window.location.hostname
-    return `${proto}//${host}:5000`
-  }
+  // Để trống (hoặc không khai) = cùng origin. Có giá trị thì tôn trọng tuyệt đối.
+  if (explicit !== undefined && String(explicit).trim() !== '')
+    return String(explicit).trim().replace(/\/+$/, '')
 
-  return 'http://192.168.1.184:5000'
+  return ''
 }
 
 export const API_BASE = resolveApiBase()
