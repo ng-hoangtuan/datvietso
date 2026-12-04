@@ -416,7 +416,7 @@ defineExpose({
             <v-chip value="ACTIVE" size="x-small" filter color="success" variant="tonal">
               Đã kích hoạt
             </v-chip>
-            <v-chip value="RETURNED" size="x-small" filter color="default" variant="tonal">
+            <v-chip value="RETURNED" size="x-small" filter color="secondary" variant="tonal">
               Đã thu hồi về Pool
             </v-chip>
           </v-chip-group>
@@ -445,7 +445,7 @@ defineExpose({
             <tr v-for="r in filteredRequests" :key="r.id">
               <td>
                 <span class="font-weight-bold text-primary font-mono text-body-2">{{ r.code }}</span>
-                <div v-if="r.scenario === 'SCENARIO_B'" class="text-caption text-deep-purple font-weight-medium">
+                <div v-if="r.scenario === 'SCENARIO_B'" class="text-caption text-primary font-weight-medium">
                   Kịch bản B (Gộp)
                 </div>
               </td>
@@ -473,7 +473,7 @@ defineExpose({
                 <span v-else class="text-caption text-error font-italic">Chưa chỉ định</span>
               </td>
               <td class="text-center">
-                <v-chip size="small" :color="LIC_REQ_STATUS_COLOR[r.status] || 'default'" variant="flat"
+                <v-chip size="small" :color="LIC_REQ_STATUS_COLOR[r.status] || 'secondary'" variant="flat"
                   class="font-weight-medium">
                   {{ LIC_REQ_STATUS_LABEL[r.status] || r.status }}
                 </v-chip>
@@ -495,7 +495,7 @@ defineExpose({
 
                   <v-btn
                     v-else-if="(store.isAdmin || permStore.hasPermission('license.allocate_key')) && r.status === 'ASSIGNED_MEMBER'"
-                    size="small" color="deep-purple" variant="flat" @click="openAllocateKey(r)">
+                    size="small" color="primary" variant="flat" @click="openAllocateKey(r)">
                     Xuất Key
                   </v-btn>
 
@@ -571,7 +571,7 @@ defineExpose({
                 <span class="text-caption font-weight-medium">{{ k.label || 'Key điện tử' }}</span>
               </td>
               <td class="text-center">
-                <v-chip size="small" :color="POOL_STATUS_COLOR[k.status] || 'default'" variant="flat"
+                <v-chip size="small" :color="POOL_STATUS_COLOR[k.status] || 'secondary'" variant="flat"
                   class="font-weight-medium">
                   {{ POOL_STATUS_LABEL[k.status] || k.status }}
                 </v-chip>
@@ -616,7 +616,7 @@ defineExpose({
       <v-row class="mb-4">
         <v-col cols="12" md="6">
           <v-select v-model="selectedCustomerId" :items="store.crmCustomersList" item-title="name" item-value="id"
-            label="Chọn Doanh nghiệp / Khách hàng CRM" prepend-inner-icon="ri-building-line" density="comfortable"
+            label="Chọn Doanh nghiệp / Khách hàng" prepend-inner-icon="ri-building-line" density="comfortable"
             variant="outlined" hide-details />
         </v-col>
         <v-col cols="12" md="6">
@@ -661,7 +661,7 @@ defineExpose({
               </td>
               <td>{{ lic.provider }}</td>
               <td>
-                <v-chip size="small" :color="POOL_STATUS_COLOR[lic.status] || 'default'" variant="flat">
+                <v-chip size="small" :color="POOL_STATUS_COLOR[lic.status] || 'secondary'" variant="flat">
                   {{ POOL_STATUS_LABEL[lic.status] || lic.status }}
                 </v-chip>
               </td>
@@ -691,7 +691,7 @@ defineExpose({
     <!-- ================================================================= -->
 
     <!-- DIALOG 1: KỊCH BẢN B — ADMIN ĐIỀU PHỐI TRỰC TIẾP (GỘP THAO TÁC) -->
-    <v-dialog v-model="directDispatchOpen" max-width="600" persistent>
+    <v-dialog v-model="directDispatchOpen" max-width="760" persistent>
       <v-card class="pa-2">
         <v-card-title class="d-flex align-center justify-space-between">
           <span class="font-weight-bold">Điều phối License trực tiếp (Kịch bản B)</span>
@@ -703,7 +703,7 @@ defineExpose({
         </v-card-subtitle>
         <v-card-text>
           <v-select v-model="dispatchForm.customerId" :items="store.crmCustomersList" item-title="name" item-value="id"
-            label="Chọn Khách hàng CRM" class="mb-3" />
+            label="Chọn Khách hàng doanh nghiệp" class="mb-3" />
 
           <v-select v-model="dispatchForm.memberId" :items="store.itMembers" item-title="name" item-value="id"
             label="Chỉ định IT Member phụ trách" class="mb-3" />
@@ -724,7 +724,7 @@ defineExpose({
         <v-card-actions class="px-4 pb-3">
           <v-spacer />
           <v-btn variant="outlined" @click="directDispatchOpen = false">Hủy</v-btn>
-          <v-btn color="deep-purple" variant="flat" :loading="isSubmitting" @click="submitDirectDispatch">
+          <v-btn color="primary" variant="flat" :loading="isSubmitting" @click="submitDirectDispatch">
             Xuất Key & Giao việc
           </v-btn>
         </v-card-actions>
@@ -732,7 +732,7 @@ defineExpose({
     </v-dialog>
 
     <!-- DIALOG 2: KỊCH BẢN A — IT LEAD CHỈ ĐỊNH IT MEMBER PHỤ TRÁCH -->
-    <v-dialog v-model="assignMemberOpen" max-width="500" persistent>
+    <v-dialog v-model="assignMemberOpen" max-width="640" persistent>
       <v-card class="pa-2">
         <v-card-title class="font-weight-bold">Chỉ định IT Member phụ trách (Kịch bản A)</v-card-title>
         <v-card-subtitle class="text-caption">
@@ -755,7 +755,7 @@ defineExpose({
     </v-dialog>
 
     <!-- DIALOG 3: KỊCH BẢN A — ADMIN DUYỆT & XUẤT KEY TỪ POOL -->
-    <v-dialog v-model="allocateKeyOpen" max-width="550" persistent>
+    <v-dialog v-model="allocateKeyOpen" max-width="700" persistent>
       <v-card class="pa-2">
         <v-card-title class="font-weight-bold">Xuất Key từ Pool cho IT Member</v-card-title>
         <v-card-subtitle class="text-caption">
@@ -775,7 +775,7 @@ defineExpose({
         <v-card-actions class="px-4 pb-3">
           <v-spacer />
           <v-btn variant="outlined" @click="allocateKeyOpen = false">Hủy</v-btn>
-          <v-btn color="deep-purple" variant="flat" :loading="isSubmitting" @click="submitAllocateKey">
+          <v-btn color="primary" variant="flat" :loading="isSubmitting" @click="submitAllocateKey">
             Xuất Key (Allocated)
           </v-btn>
         </v-card-actions>
@@ -783,7 +783,7 @@ defineExpose({
     </v-dialog>
 
     <!-- DIALOG 4: ĐIỀU CHUYỂN NHÂN SỰ (RE-ASSIGN CHỐNG XUNG ĐỘT) -->
-    <v-dialog v-model="reassignOpen" max-width="500" persistent>
+    <v-dialog v-model="reassignOpen" max-width="640" persistent>
       <v-card class="pa-2">
         <v-card-title class="font-weight-bold text-warning">Điều chuyển phụ trách (Re-assign)</v-card-title>
         <v-card-subtitle class="text-caption">
@@ -812,7 +812,7 @@ defineExpose({
     </v-dialog>
 
     <!-- DIALOG 5: ADMIN NHẬP KEY MỚI VÀO POOL -->
-    <v-dialog v-model="importKeysOpen" max-width="550" persistent>
+    <v-dialog v-model="importKeysOpen" max-width="740" persistent>
       <v-card class="pa-2">
         <v-card-title class="font-weight-bold">Nhập Key mới vào kho Pool</v-card-title>
         <v-card-text>
@@ -838,7 +838,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
     </v-dialog>
 
     <!-- DIALOG 6: TẠO YÊU CẦU MỚI TỪ KHÁCH HÀNG / SALES -->
-    <v-dialog v-model="createRequestOpen" max-width="500" persistent>
+    <v-dialog v-model="createRequestOpen" max-width="680" persistent>
       <v-card class="pa-2">
         <v-card-title class="font-weight-bold">Tạo Yêu cầu Cấp phát License</v-card-title>
         <v-card-text>
@@ -868,7 +868,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
     </v-dialog>
 
     <!-- DIALOG 7: GIẢI MÃ XEM KEY BẢN QUYỀN (IT MEMBER / ADMIN) -->
-    <v-dialog v-model="viewKeyOpen" max-width="450">
+    <v-dialog v-model="viewKeyOpen" max-width="580">
       <v-card class="pa-2">
         <v-card-title class="d-flex align-center justify-space-between">
           <span class="font-weight-bold text-success">Key Bản Quyền Đã Giải Mã</span>
@@ -897,7 +897,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
     </v-dialog>
 
     <!-- DIALOG 8: XEM CHI TIẾT ĐẦY ĐỦ YÊU CẦU CẤP PHÁT (REQUEST DETAILS MODAL) -->
-    <v-dialog v-model="requestDetailsOpen" max-width="640" scrollable>
+    <v-dialog v-model="requestDetailsOpen" max-width="820" scrollable>
       <v-card class="rounded-lg">
         <v-card-item class="py-3 px-4 border-b">
           <div class="d-flex align-center justify-space-between">
@@ -907,7 +907,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
                 Chi tiết Yêu cầu [{{ selectedRequestDetail?.code }}]
               </v-card-title>
               <v-chip v-if="selectedRequestDetail" size="x-small"
-                :color="LIC_REQ_STATUS_COLOR[selectedRequestDetail.status] || 'default'" variant="flat"
+                :color="LIC_REQ_STATUS_COLOR[selectedRequestDetail.status] || 'secondary'" variant="flat"
                 class="font-weight-bold ml-1">
                 {{ LIC_REQ_STATUS_LABEL[selectedRequestDetail.status] || selectedRequestDetail.status }}
               </v-chip>
@@ -1023,7 +1023,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
 
             <v-btn
               v-if="(store.isAdmin || permStore.hasPermission('license.allocate_key')) && selectedRequestDetail?.status === 'ASSIGNED_MEMBER'"
-              size="small" color="deep-purple" variant="flat" prepend-icon="ri-key-2-line"
+              size="small" color="primary" variant="flat" prepend-icon="ri-key-2-line"
               @click="requestDetailsOpen = false; openAllocateKey(selectedRequestDetail!)">
               Xuất Key từ Pool
             </v-btn>
@@ -1058,7 +1058,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
     </v-dialog>
 
     <!-- DIALOG 9: CHI TIẾT KEY TRONG POOL (POOL KEY DETAIL MODAL) -->
-    <v-dialog v-model="keyDetailsOpen" max-width="540">
+    <v-dialog v-model="keyDetailsOpen" max-width="720">
       <v-card class="rounded-lg" v-if="selectedKeyDetail">
         <v-card-item class="py-3 px-4 border-b">
           <div class="d-flex align-center justify-space-between">
@@ -1089,7 +1089,7 @@ YYYYY-YYYYY-YYYYY-YYYYY-YYYYY" hint="Key sẽ được mã hóa chuẩn AES-256-
 
             <v-col cols="6" class="mb-2">
               <div class="text-caption text-medium-emphasis">Vòng đời Key:</div>
-              <v-chip size="small" :color="POOL_STATUS_COLOR[selectedKeyDetail.status] || 'default'" variant="flat"
+              <v-chip size="small" :color="POOL_STATUS_COLOR[selectedKeyDetail.status] || 'secondary'" variant="flat"
                 class="font-weight-bold mt-1">
                 {{ POOL_STATUS_LABEL[selectedKeyDetail.status] || selectedKeyDetail.status }}
               </v-chip>

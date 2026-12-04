@@ -65,8 +65,8 @@ const handleNavScroll = (evt: Event) => {
             v-html="logo"
           />
 
-          <h1 class="font-weight-medium leading-normal text-xl text-uppercase">
-            Materio
+          <h1 class="font-weight-bold leading-normal text-xl text-uppercase text-primary">
+            Đất Việt
           </h1>
         </RouterLink>
       </slot>

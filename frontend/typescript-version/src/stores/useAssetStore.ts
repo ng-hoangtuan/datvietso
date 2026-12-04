@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { API_BASE } from '@/utils/api'
+import { API_BASE, authHeader } from '@/utils/api'
+import { useAuthStore } from './useAuthStore'
 
 /**
  * Store phân hệ Quản lý Tài sản, theo mô hình 3 thực thể của đặc tả:
@@ -387,7 +388,7 @@ export const LIC_REQ_STATUS_COLOR: Record<string, string> = {
   KEY_ALLOCATED: 'info',
   ACTIVE: 'success',
   COMPLETED: 'success',
-  RETURNED: 'default',
+  RETURNED: 'secondary',
   REVOKED: 'error',
   EXPIRED: 'error',
   CANCELLED: 'secondary',
@@ -419,16 +420,30 @@ export const useAssetStore = defineStore('asset', () => {
   const crmCustomersList = ref<CRMCustomerOption[]>([])
   const activePoolTab = ref<'requests' | 'keys' | 'summary'>('requests')
 
-  /** Người đang đăng nhập — mọi API đổi dữ liệu đều cần actorId. */
+  const authStore = useAuthStore()
+
+  /** Người đang đăng nhập — phản ứng realtime theo useAuthStore để không bao giờ bị kẹt actorId cũ. */
   const currentUser = computed(() => {
+    const storeUser = authStore.user as any
+    if (storeUser) {
+      return {
+        id: String(storeUser.id || storeUser._id || ''),
+        name: storeUser.full_name || storeUser.name || '',
+        email: storeUser.email || '',
+        role: storeUser.role || 'EMPLOYEE',
+        userType: storeUser.userType || (storeUser.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+        tags: storeUser.tags || [],
+      }
+    }
     try {
-      const raw = localStorage.getItem('dvs_user') || sessionStorage.getItem('dvs_user')
+      const raw = sessionStorage.getItem('dvs_user') || localStorage.getItem('dvs_user')
       if (raw) {
         const u = JSON.parse(raw)
 
         return {
           id: String(u.id || u._id || ''),
           name: u.full_name || u.name || '',
+          email: u.email || '',
           role: u.role || 'EMPLOYEE',
           userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
           tags: u.tags || [],
@@ -437,7 +452,7 @@ export const useAssetStore = defineStore('asset', () => {
     }
     catch (e) { /* localStorage có thể bị chặn */ }
 
-    return { id: '', name: '', role: 'EMPLOYEE', userType: 'INTERNAL', tags: [] }
+    return { id: '', name: '', email: '', role: 'EMPLOYEE', userType: 'INTERNAL', tags: [] }
   })
 
   const isAdmin = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentUser.value.role))
@@ -456,7 +471,13 @@ export const useAssetStore = defineStore('asset', () => {
       const sep = url.includes('?') ? '&' : '?'
       const actorParam = currentUser.value.id ? `${sep}actorId=${currentUser.value.id}` : ''
       const finalUrl = url.includes('actorId=') ? `${API}${url}` : `${API}${url}${actorParam}`
-      const res = await fetch(finalUrl, init)
+      const mergedHeaders: Record<string, string> = {
+        ...authHeader(),
+        ...(currentUser.value.id ? { 'x-user-id': currentUser.value.id } : {}),
+        ...(currentUser.value.email ? { 'x-user-email': currentUser.value.email } : {}),
+        ...((init?.headers as Record<string, string>) || {}),
+      }
+      const res = await fetch(finalUrl, { ...init, headers: mergedHeaders })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
         lastError.value = (data && data.error) || `Lỗi ${res.status}`

@@ -83,10 +83,10 @@ docker compose up -d
 Đợi khoảng 20 giây cho MongoDB tự khởi tạo replica set, rồi:
 
 ```bash
-cd backend; npm run migrate:fresh
+cd backend; npm run seed:all
 ```
 
-Tạo 20 collection và nạp dữ liệu mẫu.
+> Hoặc chạy ngay từ thư mục gốc: `npm run seed`. Lệnh này sẽ tạo/cập nhật toàn bộ collection, validator, index và nạp đầy đủ dữ liệu mẫu: Người dùng, Phòng ban, Chat realtime, Tài sản & Bản quyền, CRM Khách hàng & Deals, Bảng Kanban điều phối và Lịch làm việc.
 
 ### 6. Chạy
 
@@ -128,8 +128,9 @@ Mở <http://localhost:5173>. Đăng nhập `DVS-001`, mật khẩu `123456`.
 | Lệnh | Tác dụng |
 |---|---|
 | `npm run setup` | Tạo `.env` và sinh khoá mã hoá (máy mới) |
+| `npm run seed:all` | **Xoá sạch & nạp toàn bộ dữ liệu mẫu chuẩn** (Users, Chat, Assets, CRM, Kanban, Calendar) |
 | `npm run migrate` | Cập nhật schema, giữ nguyên dữ liệu |
-| `npm run migrate:fresh` | **Xoá sạch** rồi tạo lại và nạp dữ liệu mẫu |
+| `npm run migrate:fresh` | **Xoá sạch** rồi tạo lại và nạp dữ liệu mẫu cơ bản |
 | `npm run seed` | Nạp dữ liệu mẫu vào collection đang trống |
 | `npm run seed:chat` | Nạp lại riêng dữ liệu chat |
 

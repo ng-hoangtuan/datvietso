@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTheme } from 'vuetify'
-import { useAuthStore, type DemoAccount } from '@/stores/useAuthStore'
+import { useAuthStore } from '@/stores/useAuthStore'
 
 import logo from '@images/logo.svg?raw'
 import authV1MaskDark from '@images/pages/auth-v1-mask-dark.png'
@@ -14,32 +14,21 @@ const router = useRouter()
 const authStore = useAuthStore()
 const vuetifyTheme = useTheme()
 
-const form = ref({
-  employee_code: 'DVS-001',
-  password: '123456',
-  remember: true,
-})
-
-// Bản dùng thử: xoá sạch thông tin điền sẵn và giấu mọi gợi ý mật khẩu.
-// Nếu không, link gửi cho khách vẫn in mật khẩu ngay trên màn hình đăng nhập.
 const formRef = ref<any>(null)
-
-onMounted(async () => {
-  await authStore.loadConfig()
-  if (!authStore.isDemoMode) return
-
-  form.value.employee_code = ''
-  form.value.password = ''
-
-  // Xoá giá trị làm Vuetify coi như người dùng đã sửa rồi bỏ trống, nên hiện
-  // ngay hai dòng đỏ lúc mới mở trang. resetValidation() đưa form về trạng thái
-  // chưa chạm — khách thấy form sạch thay vì tưởng hệ thống lỗi.
-  await nextTick()
-  formRef.value?.resetValidation?.()
+const form = ref({
+  employee_code: '',
+  password: '',
+  remember: true,
 })
 
 const isPasswordVisible = ref(false)
 const localError = ref('')
+
+// Đổi mật khẩu lần đầu
+const isChangePasswordOpen = ref(false)
+const newPassForm = ref({ password: '', confirm: '' })
+const isSavingPass = ref(false)
+const passError = ref('')
 
 const authThemeMask = computed(() => {
   return vuetifyTheme.global.name.value === 'light'
@@ -47,162 +36,146 @@ const authThemeMask = computed(() => {
     : authV1MaskDark
 })
 
-// Auto-fill tài khoản mẫu khi click vào chip
-const selectDemoAccount = (acc: DemoAccount) => {
-  form.value.employee_code = acc.code
-  form.value.password = acc.defaultPassword
-  localError.value = ''
-  authStore.errorMessage = ''
-}
-
-// Xử lý Đăng nhập
 const handleLogin = async () => {
   localError.value = ''
 
   if (!form.value.employee_code.trim()) {
-    localError.value = 'Vui lòng nhập Mã nhân sự!'
+    localError.value = 'Vui lòng nhập email công ty hoặc mã nhân sự.'
     return
   }
 
   if (!form.value.password) {
-    localError.value = 'Vui lòng nhập Mật khẩu!'
+    localError.value = 'Vui lòng nhập mật khẩu.'
     return
   }
 
   try {
-    await authStore.login(form.value.employee_code, form.value.password, form.value.remember)
-    // Đăng nhập thành công -> Chuyển về Dashboard
-    router.push('/dashboard')
+    const loggedUser = await authStore.login(form.value.employee_code.trim(), form.value.password, form.value.remember)
+    if (loggedUser?.mustChangePassword) {
+      isChangePasswordOpen.value = true
+    } else {
+      router.push('/dashboard')
+    }
   } catch (err: any) {
-    localError.value = err.message || 'Đăng nhập không thành công'
+    localError.value = err.message || 'Đăng nhập không thành công.'
   }
+}
+
+const handleConfirmChangePassword = async () => {
+  passError.value = ''
+  if (!newPassForm.value.password || newPassForm.value.password.length < 6) {
+    passError.value = 'Mật khẩu mới phải có ít nhất 6 ký tự.'
+    return
+  }
+  if (newPassForm.value.password !== newPassForm.value.confirm) {
+    passError.value = 'Mật khẩu xác nhận không khớp.'
+    return
+  }
+  isSavingPass.value = true
+  try {
+    await authStore.changePassword(newPassForm.value.password)
+    isChangePasswordOpen.value = false
+    router.push('/dashboard')
+  } catch (e: any) {
+    passError.value = e.message || 'Lỗi khi đổi mật khẩu.'
+  } finally {
+    isSavingPass.value = false
+  }
+}
+
+const handleSkipChangePassword = () => {
+  isChangePasswordOpen.value = false
+  router.push('/dashboard')
 }
 </script>
 
 <template>
   <div class="auth-wrapper d-flex align-center justify-center pa-4">
-    <VCard class="auth-card pa-4 pt-6" max-width="460">
-      <!-- Logo thương hiệu -->
-      <VCardItem class="justify-center pb-2">
-        <RouterLink to="/" class="d-flex align-center gap-3">
-          <div class="d-flex" v-html="logo" />
-          <h2 class="font-weight-bold text-h5 text-uppercase text-primary mb-0">
-            DatVietSo
-          </h2>
+    <VCard class="auth-card pa-6 pa-sm-8 rounded-xl elevation-6" max-width="430" width="100%">
+      <!-- Thương hiệu Đất Việt -->
+      <div class="d-flex flex-column align-center text-center mb-6">
+        <RouterLink to="/" class="d-flex align-center gap-3 text-decoration-none mb-4">
+          <div class="d-flex brand-logo-wrap" v-html="logo" />
+          <span class="font-weight-bold text-h4 text-uppercase text-primary tracking-wide">
+            Đất Việt
+          </span>
         </RouterLink>
-      </VCardItem>
 
-      <VCardText class="pt-2 text-center">
-        <h4 class="text-h5 font-weight-bold mb-1">
-          Đăng nhập Hệ thống 👋🏻
+        <h4 class="text-h5 font-weight-bold text-high-emphasis mb-0">
+          Đăng nhập
         </h4>
-        <p class="text-caption text-medium-emphasis mb-0">
-          Cổng thông tin nội bộ Công ty Cổ phần Đất Việt Số
-        </p>
-      </VCardText>
-
-      <!-- Alert thông báo lỗi -->
-      <div v-if="localError || authStore.errorMessage" class="px-6 pb-2">
-        <VAlert
-          type="error"
-          variant="tonal"
-          density="compact"
-          closable
-          @click:close="localError = ''; authStore.errorMessage = ''"
-        >
-          {{ localError || authStore.errorMessage }}
-        </VAlert>
       </div>
 
-      <VCardText>
-        <VForm ref="formRef" @submit.prevent="handleLogin">
-          <VRow>
-            <!-- Mã nhân sự (employee_code) -->
-            <VCol cols="12">
-              <VTextField
-                v-model="form.employee_code"
-                label="Mã nhân sự (Employee Code) *"
-                placeholder="VD: DVS-001, DVS-002"
-                prepend-inner-icon="ri-user-badge-line"
-                variant="outlined"
-                density="comfortable"
-                autofocus
-                :rules="[(v: string) => !!v || 'Vui lòng nhập mã nhân sự']"
-              />
-            </VCol>
+      <!-- Thông báo lỗi -->
+      <VAlert
+        v-if="localError || authStore.errorMessage"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="mb-4 rounded-lg"
+        closable
+        @click:close="localError = ''; authStore.errorMessage = ''"
+      >
+        {{ localError || authStore.errorMessage }}
+      </VAlert>
 
-            <!-- Mật khẩu (Password) -->
-            <VCol cols="12">
-              <VTextField
-                v-model="form.password"
-                label="Mật khẩu *"
-                placeholder="123456"
-                prepend-inner-icon="ri-lock-password-line"
-                variant="outlined"
-                density="comfortable"
-                :type="isPasswordVisible ? 'text' : 'password'"
-                autocomplete="current-password"
-                :append-inner-icon="isPasswordVisible ? 'ri-eye-off-line' : 'ri-eye-line'"
-                @click:append-inner="isPasswordVisible = !isPasswordVisible"
-                :rules="[(v: string) => !!v || 'Vui lòng nhập mật khẩu']"
-              />
+      <VForm ref="formRef" @submit.prevent="handleLogin">
+        <VRow dense>
+          <!-- Email công ty -->
+          <VCol cols="12" class="mb-2">
+            <VTextField
+              v-model="form.employee_code"
+              label="Email công ty"
+              placeholder="name@datvietso.vn"
+              prepend-inner-icon="ri-mail-line"
+              variant="outlined"
+              density="comfortable"
+              autocomplete="username"
+              autofocus
+            />
+          </VCol>
 
-              <!-- Ghi nhớ & Quên mật khẩu -->
-              <div class="d-flex align-center justify-space-between flex-wrap my-2">
-                <VCheckbox
-                  v-model="form.remember"
-                  label="Ghi nhớ đăng nhập"
-                  density="compact"
-                  hide-details
-                />
+          <!-- Mật khẩu -->
+          <VCol cols="12" class="mb-1">
+            <VTextField
+              v-model="form.password"
+              label="Mật khẩu"
+              placeholder="············"
+              prepend-inner-icon="ri-lock-password-line"
+              variant="outlined"
+              density="comfortable"
+              :type="isPasswordVisible ? 'text' : 'password'"
+              autocomplete="current-password"
+              :append-inner-icon="isPasswordVisible ? 'ri-eye-off-line' : 'ri-eye-line'"
+              @click:append-inner="isPasswordVisible = !isPasswordVisible"
+            />
+          </VCol>
 
-                <a
-                  v-if="!authStore.isDemoMode"
-                  class="text-primary text-caption font-weight-medium"
-                  href="javascript:void(0)"
-                >
-                  Mật khẩu mặc định: 123456
-                </a>
-              </div>
+          <!-- Ghi nhớ đăng nhập -->
+          <VCol cols="12" class="d-flex align-center justify-space-between mb-3">
+            <VCheckbox
+              v-model="form.remember"
+              label="Ghi nhớ đăng nhập"
+              density="compact"
+              hide-details
+            />
+          </VCol>
 
-              <!-- Nút Đăng nhập -->
-              <VBtn
-                block
-                type="submit"
-                color="primary"
-                size="large"
-                class="mt-3 font-weight-bold"
-                :loading="authStore.isLoading"
-              >
-                <VIcon icon="ri-login-box-line" class="mr-2" />
-                Đăng nhập
-              </VBtn>
-            </VCol>
-
-            <!-- Gợi ý tài khoản demo bấm chọn nhanh. Ẩn hẳn ở bản dùng thử:
-                 khối này in cả mã nhân sự lẫn mật khẩu ra màn hình. -->
-            <VCol v-if="!authStore.isDemoMode && authStore.demoAccounts.length" cols="12" class="pt-4">
-              <div class="text-caption font-weight-bold text-medium-emphasis mb-2 text-center">
-                CHỌN TÀI KHOẢN MẪU ĐỂ ĐĂNG NHẬP NHANH (Pass: 123456)
-              </div>
-              <div class="d-flex flex-wrap gap-2 justify-center">
-                <VChip
-                  v-for="acc in authStore.demoAccounts"
-                  :key="acc.code"
-                  size="small"
-                  :color="form.employee_code === acc.code ? 'primary' : 'default'"
-                  :variant="form.employee_code === acc.code ? 'flat' : 'outlined'"
-                  class="cursor-pointer font-weight-medium"
-                  @click="selectDemoAccount(acc)"
-                >
-                  <VIcon icon="ri-user-line" size="14" class="mr-1" />
-                  {{ acc.code }} ({{ acc.name.split(' ').slice(-1)[0] }})
-                </VChip>
-              </div>
-            </VCol>
-          </VRow>
-        </VForm>
-      </VCardText>
+          <!-- Nút Đăng nhập -->
+          <VCol cols="12">
+            <VBtn
+              block
+              type="submit"
+              color="primary"
+              size="large"
+              class="rounded-lg font-weight-bold login-submit-btn"
+              :loading="authStore.isLoading"
+            >
+              Đăng nhập
+            </VBtn>
+          </VCol>
+        </VRow>
+      </VForm>
     </VCard>
 
     <VImg
@@ -222,15 +195,101 @@ const handleLogin = async () => {
       class="auth-footer-mask d-none d-md-block"
       :src="authThemeMask"
     />
+
+    <!-- Dialog Đổi mật khẩu lần đầu -->
+    <VDialog
+      v-model="isChangePasswordOpen"
+      persistent
+      max-width="440"
+    >
+      <VCard class="pa-4 rounded-xl">
+        <VCardItem class="text-center pb-2">
+          <VAvatar color="warning" variant="tonal" size="52" class="mx-auto mb-3">
+            <VIcon icon="ri-shield-keyhole-line" size="28" />
+          </VAvatar>
+          <h3 class="text-h6 font-weight-bold">
+            Đổi mật khẩu lần đầu
+          </h3>
+          <p class="text-body-2 text-medium-emphasis mb-0 mt-1">
+            Vui lòng cập nhật mật khẩu mới để bảo vệ tài khoản của bạn.
+          </p>
+        </VCardItem>
+
+        <VCardText class="pt-3">
+          <VAlert
+            v-if="passError"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mb-3"
+          >
+            {{ passError }}
+          </VAlert>
+
+          <VTextField
+            v-model="newPassForm.password"
+            label="Mật khẩu mới *"
+            placeholder="············"
+            type="password"
+            variant="outlined"
+            density="comfortable"
+            class="mb-3"
+          />
+
+          <VTextField
+            v-model="newPassForm.confirm"
+            label="Xác nhận mật khẩu mới *"
+            placeholder="············"
+            type="password"
+            variant="outlined"
+            density="comfortable"
+          />
+        </VCardText>
+
+        <VCardActions class="justify-end gap-2 pt-0 px-4 pb-2">
+          <VBtn
+            variant="text"
+            color="secondary"
+            @click="handleSkipChangePassword"
+          >
+            Để sau
+          </VBtn>
+          <VBtn
+            color="primary"
+            variant="flat"
+            :loading="isSavingPass"
+            @click="handleConfirmChangePassword"
+          >
+            Cập nhật mật khẩu
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
   </div>
 </template>
 
 <style lang="scss">
 @use "@core/scss/template/pages/page-auth";
+
+.brand-logo-wrap svg {
+  width: 38px;
+  height: 38px;
+}
+
+.tracking-wide {
+  letter-spacing: 0.04em;
+}
+
+.login-submit-btn {
+  height: 46px !important;
+  letter-spacing: 0.02em;
+}
+
 .gap-2 {
   gap: 8px;
 }
-.cursor-pointer {
-  cursor: pointer;
+
+.gap-3 {
+  gap: 12px;
 }
 </style>

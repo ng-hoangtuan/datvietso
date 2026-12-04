@@ -42,13 +42,13 @@ module.exports = function (db, io) {
             const tags = await deptTags.find({}).sort({ code: 1 }).toArray();
 
             const roles = [
-                { value: 'SUPER_ADMIN', label: 'Super Admin', color: 'error', icon: 'ri-vip-crown-line' },
-                { value: 'ADMIN', label: 'Quản trị viên (Admin)', color: 'warning', icon: 'ri-admin-line' },
-                { value: 'IT_LEAD', label: 'Trưởng nhóm IT (IT Lead)', color: 'info', icon: 'ri-macbook-line' },
-                { value: 'HR_MANAGER', label: 'Trưởng phòng Nhân sự (HR)', color: 'purple', icon: 'ri-user-heart-line' },
-                { value: 'DEPT_MANAGER', label: 'Quản lý phòng ban (Manager)', color: 'primary', icon: 'ri-briefcase-line' },
-                { value: 'EMPLOYEE', label: 'Nhân viên (Staff)', color: 'secondary', icon: 'ri-user-line' },
-                { value: 'CUSTOMER', label: 'Khách hàng (Customer)', color: 'success', icon: 'ri-store-2-line' },
+                { value: 'SUPER_ADMIN', label: 'Quản trị cao cấp', color: 'error', icon: 'ri-vip-crown-line' },
+                { value: 'ADMIN', label: 'Quản trị viên', color: 'warning', icon: 'ri-admin-line' },
+                { value: 'IT_LEAD', label: 'Trưởng nhóm IT', color: 'info', icon: 'ri-macbook-line' },
+                { value: 'HR_MANAGER', label: 'Trưởng phòng Nhân sự', color: 'purple', icon: 'ri-user-heart-line' },
+                { value: 'DEPT_MANAGER', label: 'Quản lý phòng ban', color: 'primary', icon: 'ri-briefcase-line' },
+                { value: 'EMPLOYEE', label: 'Nhân viên', color: 'secondary', icon: 'ri-user-line' },
+                { value: 'CUSTOMER', label: 'Khách hàng', color: 'success', icon: 'ri-store-2-line' },
             ];
 
             res.json({
@@ -176,6 +176,279 @@ module.exports = function (db, io) {
             });
         } catch (err) {
             console.error('Error fetching users list:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // 4a. GET /api/users/:id/profile — Hồ sơ đầy đủ cho trang Xem chi tiết Người dùng (chuẩn Materio)
+    router.get('/:id/profile', async (req, res) => {
+        try {
+            const { id } = req.params;
+            if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID người dùng không hợp lệ' });
+
+            const oid = new ObjectId(id);
+            const u = await users.findOne({ _id: oid });
+            if (!u) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
+
+            const kanbanCards = db.collection('kanbanCards');
+            const crmDeals = db.collection('crmDeals');
+            const licenseRequests = db.collection('licenseRequests');
+            const hardwareAssets = db.collection('hardwareAssets');
+
+            // 1. Lấy danh sách công việc, thương vụ CRM & tài sản liên quan tới người dùng
+            const [userCards, userDeals, userLicenses, userHardware] = await Promise.all([
+                kanbanCards.find({
+                    $or: [
+                        { 'assignees.userId': id },
+                        { 'assignees.userId': oid },
+                        { createdBy: oid },
+                    ],
+                }).sort({ updatedAt: -1 }).limit(15).toArray(),
+                crmDeals.find({
+                    deletedAt: null,
+                    $or: [{ ownerId: oid }, { ownerId: id }, { 'collaborators.userId': id }],
+                }).sort({ updatedAt: -1 }).limit(10).toArray(),
+                licenseRequests.find({
+                    $or: [{ assignedMemberId: oid }, { assignedBy: oid }, { requestedBy: oid }],
+                }).sort({ createdAt: -1 }).limit(10).toArray(),
+                hardwareAssets.find({
+                    $or: [{ createdBy: oid }, { createdBy: id }],
+                }).sort({ createdAt: -1 }).limit(10).toArray(),
+            ]);
+
+            // Chuẩn hóa danh sách công việc / dự án
+            const projects = [];
+            let completedTasksCount = 0;
+
+            for (const c of userCards) {
+                const checklists = Array.isArray(c.checklists) ? c.checklists : [];
+                const totalItems = checklists.length || 1;
+                const doneItems = checklists.length
+                    ? checklists.filter(x => x.isCompleted).length
+                    : (c.columnStatus === 'DONE' ? 1 : 0);
+                const progress = Math.round((doneItems / totalItems) * 100);
+                if (progress === 100) completedTasksCount += 1;
+
+                projects.push({
+                    id: String(c._id),
+                    title: c.title || 'Công việc triển khai',
+                    subtitle: c.customerName || c.description?.slice(0, 60) || 'Dự án nội bộ Đất Việt',
+                    category: 'Triển khai nội bộ',
+                    icon: 'ri-kanban-view',
+                    color: c.priority === 'URGENT' ? 'error' : c.priority === 'HIGH' ? 'warning' : 'primary',
+                    totalTasks: `${doneItems}/${totalItems}`,
+                    progress,
+                    hours: `${Math.max(4, totalItems * 6)} giờ`,
+                    dueDate: c.dueDate || c.updatedAt || c.createdAt,
+                });
+            }
+
+            // Dòng thời gian hoạt động
+            const activities = [];
+
+            if (activities.length === 0) {
+                if (u.lastLoginAt) {
+                    activities.push({
+                        id: 'act-login',
+                        title: 'Đăng nhập hệ thống Đất Việt',
+                        description: `Tài khoản ${u.email} truy cập cổng thông tin nội bộ`,
+                        time: u.lastLoginAt,
+                        color: 'primary',
+                        tag: 'Hệ thống',
+                    });
+                }
+                activities.push({
+                    id: 'act-created',
+                    title: 'Khởi tạo hồ sơ tài khoản',
+                    description: `Tài khoản được thiết lập thuộc phòng ${u.employee?.department?.name || 'Ban Quản Trị'}`,
+                    time: u.createdAt || new Date(),
+                    color: 'success',
+                    tag: 'Nhân sự',
+                });
+            }
+
+            // Danh sách tài sản & bản quyền liên quan
+            const assignedAssets = [
+                ...userLicenses.map(l => ({
+                    id: String(l._id),
+                    code: l.code || l.requestCode || `REQ-${String(l._id).slice(-5).toUpperCase()}`,
+                    name: l.licenseName || l.productName || 'Gói bản quyền phần mềm',
+                    kind: 'Phần mềm',
+                    status: l.status || 'ACTIVE',
+                    date: l.createdAt || new Date(),
+                    detail: l.customerName || 'Cấp phát nội bộ',
+                })),
+                ...userHardware.map(h => ({
+                    id: String(h._id),
+                    code: h.productCode || `HW-${String(h._id).slice(-4).toUpperCase()}`,
+                    name: h.name || 'Thiết bị phần cứng',
+                    kind: 'Phần cứng',
+                    status: h.endDate && new Date(h.endDate) < new Date() ? 'EXPIRED' : 'ACTIVE',
+                    date: h.startDate || h.createdAt || new Date(),
+                    detail: h.supplier ? `NCC: ${h.supplier}` : `SL: ${h.quantity || 1}`,
+                })),
+            ];
+
+            // Cài đặt thông báo mặc định nếu chưa có trong DB
+            const defaultNotificationPrefs = [
+                { key: 'warranty_alert', label: 'Cảnh báo sắp hết hạn bảo hành (30 ngày)', email: true, browser: true, app: true },
+                { key: 'kanban_task', label: 'Phân công hoặc cập nhật công việc Kanban', email: true, browser: true, app: true },
+                { key: 'new_device_login', label: 'Cảnh báo đăng nhập từ thiết bị mới', email: true, browser: true, app: false },
+                { key: 'internal_chat', label: 'Tin nhắn mới và đề cập (@mention) nội bộ', email: false, browser: true, app: true },
+            ];
+
+            // Tài khoản kết nối mặc định nếu chưa có trong DB
+            const defaultConnections = {
+                apps: [
+                    { key: 'google', name: 'Google Workspace', subtitle: 'Đồng bộ lịch công việc & Email công ty', icon: 'ri-google-fill', color: 'error', connected: true },
+                    { key: 'microsoft', name: 'Microsoft 365', subtitle: 'Quản lý tài khoản Teams & Office', icon: 'ri-microsoft-fill', color: 'info', connected: true },
+                    { key: 'github', name: 'GitHub', subtitle: 'Quản lý mã nguồn & dự án kỹ thuật', icon: 'ri-github-fill', color: 'secondary', connected: false },
+                    { key: 'slack', name: 'Slack / Chat nội bộ', subtitle: 'Nhận thông báo tức thì theo phòng ban', icon: 'ri-slack-fill', color: 'warning', connected: true },
+                    { key: 'zalo', name: 'Zalo Work', subtitle: 'Kết nối chăm sóc khách hàng qua Zalo', icon: 'ri-chat-3-fill', color: 'primary', connected: false },
+                ],
+                socials: [
+                    { key: 'facebook', name: 'Facebook', handle: u.username ? `@${u.username}` : 'Chưa kết nối', icon: 'ri-facebook-circle-fill', color: 'info', connected: false },
+                    { key: 'linkedin', name: 'LinkedIn', handle: u.username ? `in/${u.username}` : 'Chưa kết nối', icon: 'ri-linkedin-box-fill', color: 'primary', connected: true },
+                    { key: 'telegram', name: 'Telegram', handle: u.phone || 'Chưa kết nối', icon: 'ri-telegram-fill', color: 'info', connected: false },
+                ],
+            };
+
+            const defaultRecentDevices = [
+                {
+                    browser: 'Chrome trên Windows 11',
+                    device: 'Máy tính văn phòng Đất Việt',
+                    location: 'TP. Hồ Chí Minh, Việt Nam',
+                    recentActivity: u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('vi-VN') : 'Hôm nay, 08:30',
+                    icon: 'ri-windows-fill',
+                    color: 'info',
+                },
+                {
+                    browser: 'Safari trên iPhone',
+                    device: 'Thiết bị di động cá nhân',
+                    location: 'TP. Hồ Chí Minh, Việt Nam',
+                    recentActivity: 'Hôm qua, 19:45',
+                    icon: 'ri-smartphone-line',
+                    color: 'success',
+                },
+                {
+                    browser: 'Edge trên Windows',
+                    device: 'Laptop công tác',
+                    location: 'Hà Nội, Việt Nam',
+                    recentActivity: '3 ngày trước',
+                    icon: 'ri-macbook-line',
+                    color: 'warning',
+                },
+            ];
+
+            res.json({
+                user: {
+                    id: String(u._id),
+                    fullName: u.fullName,
+                    username: u.username || '',
+                    email: u.email,
+                    phone: u.phone || '',
+                    avatar: u.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(u.fullName || 'User')}`,
+                    role: u.role,
+                    userType: u.userType || (u.role === 'CUSTOMER' ? 'CUSTOMER' : 'INTERNAL'),
+                    status: u.status || 'ACTIVE',
+                    tags: u.tags || [],
+                    dataScope: u.dataScope || 'ASSIGNED',
+                    employeeCode: u.employee?.employeeCode || u.username || 'DVS',
+                    department: u.employee?.department?.name || (u.role === 'CUSTOMER' ? 'Khách hàng' : 'Ban Quản Trị'),
+                    departmentId: u.employee?.departmentId ? String(u.employee.departmentId) : null,
+                    position: u.employee?.position?.title || (u.role === 'CUSTOMER' ? 'Đại diện Khách hàng' : 'Nhân sự'),
+                    positionId: u.employee?.positionId ? String(u.employee.positionId) : null,
+                    dateOfBirth: u.dateOfBirth || u.dob || u.employee?.dateOfBirth || null,
+                    joinDate: u.employee?.joinDate || u.createdAt || null,
+                    address: u.address || u.employee?.address || 'TP. Hồ Chí Minh, Việt Nam',
+                    taxId: u.taxId || u.employee?.taxId || `MST-${u.employee?.employeeCode || '001'}`,
+                    language: u.language || 'Tiếng Việt',
+                    country: u.country || 'Việt Nam',
+                    lastLoginAt: u.lastLoginAt || null,
+                    createdAt: u.createdAt || null,
+                },
+                stats: {
+                    tasksDone: completedTasksCount,
+                    projectsCount: projects.length,
+                    assetsCount: assignedAssets.length,
+                    dealsCount: userDeals.length,
+                },
+                projects,
+                activities,
+                assignedAssets,
+                security: {
+                    twoFactorEnabled: !!u.twoFactorEnabled,
+                    twoFactorPhone: u.twoFactorPhone || u.phone || '',
+                    recentDevices: Array.isArray(u.recentDevices) && u.recentDevices.length > 0 ? u.recentDevices : defaultRecentDevices,
+                },
+                notificationPrefs: Array.isArray(u.notificationPrefs) && u.notificationPrefs.length > 0
+                    ? u.notificationPrefs
+                    : defaultNotificationPrefs,
+                connections: u.connections && u.connections.apps ? u.connections : defaultConnections,
+            });
+        } catch (err) {
+            console.error('Error fetching user full profile:', err);
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // 4b. PUT /api/users/:id/security — Cập nhật cấu hình bảo mật (2FA)
+    router.put('/:id/security', async (req, res) => {
+        try {
+            const { id } = req.params;
+            if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID người dùng không hợp lệ' });
+
+            const { twoFactorEnabled, twoFactorPhone } = req.body;
+            await users.updateOne(
+                { _id: new ObjectId(id) },
+                {
+                    $set: {
+                        twoFactorEnabled: !!twoFactorEnabled,
+                        twoFactorPhone: twoFactorPhone ? String(twoFactorPhone).trim() : '',
+                        updatedAt: new Date(),
+                    },
+                }
+            );
+            res.json({ message: 'Đã cập nhật cấu hình bảo mật xác thực 2 bước!' });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // 4c. PUT /api/users/:id/notifications — Lưu tùy chọn thông báo
+    router.put('/:id/notifications', async (req, res) => {
+        try {
+            const { id } = req.params;
+            if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID người dùng không hợp lệ' });
+
+            const { notificationPrefs } = req.body;
+            if (!Array.isArray(notificationPrefs)) {
+                return res.status(400).json({ error: 'Dữ liệu cài đặt thông báo không hợp lệ' });
+            }
+
+            await users.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { notificationPrefs, updatedAt: new Date() } }
+            );
+            res.json({ message: 'Đã lưu cài đặt thông báo thành công!' });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    // 4d. PUT /api/users/:id/connections — Lưu trạng thái kết nối ứng dụng & mạng xã hội
+    router.put('/:id/connections', async (req, res) => {
+        try {
+            const { id } = req.params;
+            if (!ObjectId.isValid(id)) return res.status(400).json({ error: 'ID người dùng không hợp lệ' });
+
+            const { connections } = req.body;
+            await users.updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { connections, updatedAt: new Date() } }
+            );
+            res.json({ message: 'Đã cập nhật kết nối tài khoản!' });
+        } catch (err) {
             res.status(500).json({ error: err.message });
         }
     });
@@ -326,6 +599,7 @@ module.exports = function (db, io) {
 
             const {
                 fullName,
+                username,
                 email,
                 phone,
                 role,
@@ -335,6 +609,12 @@ module.exports = function (db, io) {
                 status,
                 password,
                 avatar,
+                dateOfBirth,
+                address,
+                taxId,
+                language,
+                country,
+                dataScope,
             } = req.body;
 
             const existingUser = await users.findOne({ _id: new ObjectId(id) });
@@ -343,8 +623,15 @@ module.exports = function (db, io) {
             const updateFields = { updatedAt: new Date() };
 
             if (fullName && fullName.trim()) updateFields.fullName = fullName.trim();
+            if (username && username.trim()) updateFields.username = username.trim().toLowerCase();
             if (phone !== undefined) updateFields.phone = phone ? phone.trim() : null;
             if (avatar) updateFields.avatar = avatar;
+            if (dateOfBirth !== undefined) updateFields.dateOfBirth = dateOfBirth || null;
+            if (address !== undefined) updateFields.address = address ? address.trim() : '';
+            if (taxId !== undefined) updateFields.taxId = taxId ? taxId.trim() : '';
+            if (language !== undefined) updateFields.language = language ? language.trim() : 'Tiếng Việt';
+            if (country !== undefined) updateFields.country = country ? country.trim() : 'Việt Nam';
+            if (dataScope !== undefined) updateFields.dataScope = dataScope;
 
             if (email && email.trim()) {
                 const cleanEmail = email.trim().toLowerCase();

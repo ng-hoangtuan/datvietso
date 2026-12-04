@@ -75,7 +75,7 @@ export default defineComponent({
         'div',
         {
           class: [
-            'layout-wrapper layout-nav-type-vertical layout-navbar-static layout-footer-static layout-content-width-fluid',
+            'layout-wrapper layout-nav-type-vertical layout-navbar-sticky layout-footer-static layout-content-width-fluid',
             mdAndDown.value && 'layout-overlay-nav',
             route.meta.layoutWrapperClasses,
           ],
@@ -148,6 +148,14 @@ export default defineComponent({
 
   &.layout-navbar-sticky .layout-navbar {
     @extend %layout-navbar-sticky;
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1005;
+    background-color: rgba(var(--v-theme-surface), 0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
   }
 
   &.layout-navbar-hidden .layout-navbar {

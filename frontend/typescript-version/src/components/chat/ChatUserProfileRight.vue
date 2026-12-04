@@ -704,7 +704,7 @@ const openUrl = (url?: string) => {
     </div>
 
     <!-- Dialog đổi tên nhóm / ảnh đại diện (Task 1.4) -->
-    <v-dialog v-model="isEditGroupOpen" max-width="460px">
+    <v-dialog v-model="isEditGroupOpen" max-width="600px">
       <v-card class="rounded-lg">
         <v-card-title class="px-5 pt-4 pb-2 text-h6 font-weight-bold">
           Thông tin nhóm
@@ -779,7 +779,7 @@ const openUrl = (url?: string) => {
     </v-dialog>
 
     <!-- Dialog thêm thành viên mới vào nhóm -->
-    <v-dialog v-model="isAddMemberDialogOpen" max-width="480px">
+    <v-dialog v-model="isAddMemberDialogOpen" max-width="620px">
       <v-card class="rounded-lg">
         <v-card-title class="px-5 pt-4 pb-2 text-h6 font-weight-bold">
           Thêm thành viên vào nhóm
@@ -848,7 +848,7 @@ const openUrl = (url?: string) => {
           </div>
 
           <!-- Form tạo nhanh nhãn mới (Admin) -->
-          <v-card v-if="showNewTagForm" variant="outlined" class="pa-3 mb-3 bg-surface-variant rounded">
+          <v-card v-if="showNewTagForm" variant="outlined" class="pa-3 mb-3 rounded" style="background-color: rgba(var(--v-theme-primary), 0.05);">
             <div class="text-caption font-weight-bold mb-2">Tạo nhãn phòng ban mới</div>
             <div class="d-flex gap-2 mb-2">
               <v-text-field

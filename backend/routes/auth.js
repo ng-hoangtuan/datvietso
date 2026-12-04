@@ -47,27 +47,27 @@ module.exports = function (db) {
             const { employee_code, password } = req.body;
 
             if (!employee_code || !employee_code.trim()) {
-                return res.status(400).json({ error: 'Vui lòng nhập Mã nhân sự (Employee Code)!' });
+                return res.status(400).json({ error: 'Vui lòng nhập Email công ty hoặc Mã nhân sự!' });
             }
             if (!password) {
                 return res.status(400).json({ error: 'Vui lòng nhập Mật khẩu!' });
             }
 
             const cleanCode = employee_code.trim();
+            const cleanEmailRx = new RegExp(`^${cleanCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
 
-            // MỘT query thay cho câu JOIN 4 bảng. Index:
-            //   uq_users_employee_code / uq_users_username / uq_users_email
+            // Hỗ trợ đăng nhập bằng Email công ty, username hoặc mã nhân sự
             const user = await users.findOne({
                 $or: [
-                    { 'employee.employeeCode': cleanCode },
+                    { email: cleanEmailRx },
                     { username: cleanCode },
-                    { email: cleanCode },
+                    { 'employee.employeeCode': cleanCode },
                 ],
             });
 
             if (!user) {
                 return res.status(401).json({
-                    error: `Không tìm thấy tài khoản với mã nhân sự "${cleanCode}"!`,
+                    error: `Không tìm thấy tài khoản với email/mã "${cleanCode}"!`,
                 });
             }
 
@@ -77,16 +77,35 @@ module.exports = function (db) {
                 });
             }
 
-            // Giữ nguyên logic cũ — xem cảnh báo bảo mật ở đầu file
-            const isDefaultPass = password === '123456';
+            // Tính mật khẩu mặc định định dạng yyyymmdd theo ngày sinh của nhân sự
+            let dobPassword = null;
+            const dobVal = user.dob || user.dateOfBirth || (user.employee && (user.employee.dateOfBirth || user.employee.dob));
+            if (dobVal) {
+                const d = new Date(dobVal);
+                if (!isNaN(d.getTime())) {
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    const dd = String(d.getDate()).padStart(2, '0');
+                    dobPassword = `${yyyy}${mm}${dd}`;
+                }
+            }
+
+            const isDobPass = dobPassword && password === dobPassword;
+            const isDefaultPass = password === '123456' || isDobPass;
             const isMatchHash = user.passwordHash === password
-                || user.passwordHash === '$2a$10$abcdefghijklmnopqrstuv';
+                || user.passwordHash === '$2a$10$abcdefghijklmnopqrstuv'
+                || (dobPassword && user.passwordHash === dobPassword);
 
             if (!isDefaultPass && !isMatchHash) {
                 return res.status(401).json({
-                    error: 'Mật khẩu không chính xác! (Mật khẩu mặc định là: 123456)',
+                    error: dobPassword
+                        ? 'Mật khẩu không chính xác! (Mật khẩu mặc định là ngày sinh YYYYMMDD hoặc 123456)'
+                        : 'Mật khẩu không chính xác! (Mật khẩu mặc định: 123456)',
                 });
             }
+
+            // Cờ bắt buộc/khuyến nghị đổi mật khẩu lần đầu
+            const mustChangePassword = user.mustChangePassword === true || (user.mustChangePassword !== false && (isDefaultPass || !user.lastLoginAt));
 
             await users.updateOne(
                 { _id: user._id },
@@ -99,7 +118,11 @@ module.exports = function (db) {
                 success: true,
                 message: 'Đăng nhập thành công!',
                 token,
-                user: toProfile(user, cleanCode),
+                mustChangePassword,
+                user: {
+                    ...toProfile(user, cleanCode),
+                    mustChangePassword,
+                },
             });
         } catch (err) {
             console.error('Login error:', err);
@@ -169,6 +192,45 @@ module.exports = function (db) {
             })));
         } catch (err) {
             res.status(500).json({ error: err.message });
+        }
+    });
+
+    // 4. POST /api/auth/change-password — Đổi mật khẩu tài khoản
+    router.post('/change-password', async (req, res) => {
+        try {
+            const authHeader = req.headers.authorization;
+            if (!authHeader) return res.status(401).json({ error: 'Chưa đăng nhập' });
+
+            const token = authHeader.replace('Bearer ', '');
+            const parts = token.split('_');
+            const userId = parts[2];
+            if (!userId || !ObjectId.isValid(userId)) {
+                return res.status(401).json({ error: 'Token không hợp lệ' });
+            }
+
+            const { newPassword } = req.body;
+            if (!newPassword || newPassword.trim().length < 6) {
+                return res.status(400).json({ error: 'Mật khẩu mới phải có ít nhất 6 ký tự!' });
+            }
+
+            const user = await users.findOne({ _id: new ObjectId(userId) });
+            if (!user) return res.status(404).json({ error: 'Người dùng không tồn tại' });
+
+            await users.updateOne(
+                { _id: user._id },
+                {
+                    $set: {
+                        passwordHash: newPassword.trim(),
+                        mustChangePassword: false,
+                        updatedAt: new Date(),
+                    },
+                }
+            );
+
+            res.json({ success: true, message: 'Đổi mật khẩu thành công!' });
+        } catch (err) {
+            console.error('Change password error:', err);
+            res.status(500).json({ error: 'Lỗi đổi mật khẩu: ' + err.message });
         }
     });
 

@@ -489,7 +489,7 @@ async function start() {
         console.log(`Server is running on port ${PORT}`);
         console.log(`  Local:   http://localhost:${PORT}`);
         console.log(`  Network: http://192.168.1.184:${PORT}`);
-        console.log('  MongoDB: 20 collection (nhân sự, tài sản, chat, kanban, lịch, CRM)');
+        console.log('  MongoDB: Đã kết nối cơ sở dữ liệu (nhân sự, tài sản, chat, lịch, phân quyền)');
         console.log(`  Upload: tối đa ${MAX_UPLOAD_MB}MB/tệp -> ${uploadDir} (cần đăng nhập)`);
         console.log(hasFrontend
             ? '  Frontend: phục vụ từ dist/ — chỉ cần mở MỘT cổng ra ngoài'

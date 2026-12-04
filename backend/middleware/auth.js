@@ -52,7 +52,7 @@ function requireAuth(db, roles = null) {
                 return res.status(403).json({ error: `Chỉ ${roles.join(' / ')} mới được thao tác` });
             }
 
-            req.user = { id: u._id, name: u.fullName, role: u.role, email: u.email || null };
+            req.user = { id: u._id, name: u.fullName, fullName: u.fullName, role: u.role, email: u.email || null };
 
             return next();
         } catch (err) {
@@ -88,4 +88,4 @@ function isDemoMode() {
     return String(process.env.DEMO_MODE || '').toLowerCase() === 'true';
 }
 
-module.exports = { requireAuth, blockInDemo, isDemoMode, userIdFromRequest };
+module.exports = { requireAuth, authMiddleware: requireAuth, blockInDemo, isDemoMode, userIdFromRequest };

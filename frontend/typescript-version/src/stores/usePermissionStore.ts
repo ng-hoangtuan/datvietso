@@ -8,7 +8,7 @@ export interface PermissionItem {
   _id?: string
   code: string
   name: string
-  module: 'QLTS' | 'LICENSE' | 'CRM' | 'CHAT' | 'IAM'
+  module: 'QLTS' | 'LICENSE' | 'CHAT' | 'IAM'
   description?: string
   order?: number
 }
@@ -41,7 +41,6 @@ export interface PermissionUserItem {
 export const MODULE_NAMES: Record<string, { label: string; icon: string; color: string }> = {
   QLTS: { label: 'Quản lý Tài sản (QLTS)', icon: 'ri-computer-line', color: 'primary' },
   LICENSE: { label: 'Kho Key & Điều phối License', icon: 'ri-key-2-line', color: 'deep-purple' },
-  CRM: { label: 'CRM & Bảng Kanban Khách Hàng', icon: 'ri-building-line', color: 'info' },
   CHAT: { label: 'Chat & Tag Phân Luồng Phòng Ban', icon: 'ri-wechat-line', color: 'success' },
   IAM: { label: 'Hệ thống Phân quyền (IAM)', icon: 'ri-shield-key-line', color: 'error' },
 }
@@ -78,7 +77,7 @@ export const usePermissionStore = defineStore('permission', () => {
   const myRoleTemplate = ref<string | null>(null)
 
   // Danh mục quyền và cấu hình hệ thống
-  const modules = ref<string[]>(['QLTS', 'LICENSE', 'CRM', 'CHAT', 'IAM'])
+  const modules = ref<string[]>(['QLTS', 'LICENSE', 'CHAT', 'IAM'])
   const byModule = ref<Record<string, PermissionItem[]>>({})
   const permissions = ref<PermissionItem[]>([])
   const roles = ref<RoleTemplateItem[]>([])

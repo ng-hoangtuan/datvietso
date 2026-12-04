@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUserManagementStore, type UserItem } from '@/stores/useUserManagementStore'
 
+const router = useRouter()
 const store = useUserManagementStore()
+
+const goToUserDetail = (userId: string) => {
+  router.push(`/apps/user/view/${userId}`)
+}
 
 // State điều khiển Drawer / Dialog
 const isDrawerOpen = ref(false)
@@ -46,6 +52,7 @@ watch(
     store.filters.role,
     store.filters.department,
     store.filters.status,
+    store.filters.tag,
     store.currentPage,
     store.itemsPerPage,
   ],
@@ -68,10 +75,11 @@ const getRoleBadge = (role: string) => {
   const meta = store.metadata.roles.find(r => r.value === role)
   if (meta) return meta
   switch (role) {
-    case 'SUPER_ADMIN': return { label: 'Super Admin', color: 'error', icon: 'ri-vip-crown-line' }
-    case 'ADMIN': return { label: 'Admin', color: 'warning', icon: 'ri-admin-line' }
-    case 'IT_LEAD': return { label: 'IT Lead', color: 'info', icon: 'ri-macbook-line' }
-    case 'HR_MANAGER': return { label: 'HR Lead', color: 'purple', icon: 'ri-user-heart-line' }
+    case 'SUPER_ADMIN': return { label: 'Quản trị cao cấp', color: 'error', icon: 'ri-vip-crown-line' }
+    case 'ADMIN': return { label: 'Quản trị viên', color: 'warning', icon: 'ri-admin-line' }
+    case 'IT_LEAD': return { label: 'Trưởng nhóm IT', color: 'info', icon: 'ri-macbook-line' }
+    case 'HR_MANAGER': return { label: 'Trưởng phòng Nhân sự', color: 'purple', icon: 'ri-user-heart-line' }
+    case 'DEPT_MANAGER': return { label: 'Quản lý phòng ban', color: 'primary', icon: 'ri-briefcase-line' }
     case 'CUSTOMER': return { label: 'Khách hàng', color: 'success', icon: 'ri-store-2-line' }
     default: return { label: 'Nhân viên', color: 'secondary', icon: 'ri-user-line' }
   }
@@ -260,27 +268,13 @@ const exportUsersToCSV = () => {
     </div>
 
     <!-- Alert thông báo -->
-    <v-alert
-      v-if="store.successMessage"
-      type="success"
-      variant="tonal"
-      density="compact"
-      class="mb-4"
-      closable
-      @click:close="store.successMessage = ''"
-    >
+    <v-alert v-if="store.successMessage" type="success" variant="tonal" density="compact" class="mb-4" closable
+      @click:close="store.successMessage = ''">
       {{ store.successMessage }}
     </v-alert>
 
-    <v-alert
-      v-if="store.errorMessage"
-      type="error"
-      variant="tonal"
-      density="compact"
-      class="mb-4"
-      closable
-      @click:close="store.errorMessage = ''"
-    >
+    <v-alert v-if="store.errorMessage" type="error" variant="tonal" density="compact" class="mb-4" closable
+      @click:close="store.errorMessage = ''">
       {{ store.errorMessage }}
     </v-alert>
 
@@ -377,152 +371,93 @@ const exportUsersToCSV = () => {
 
     <!-- 2. FILTER & DATA TABLE CARD -->
     <v-card class="rounded-lg border elevation-1">
-      <!-- Bộ lọc nâng cao -->
+      <!-- Bộ lọc nâng cao (Chuẩn Materio Bộ lọc) -->
       <v-card-text class="border-b pa-4">
-        <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center gap-1">
+        <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center gap-1">
           <v-icon icon="ri-filter-3-line" size="18" />
-          BỘ LỌC TÌM KIẾM
+          Bộ lọc
         </div>
         <v-row dense>
           <!-- Lọc vai trò -->
           <v-col cols="12" sm="6" md="3">
-            <v-select
-              v-model="store.filters.role"
-              label="Chọn Vai Trò (Role)"
-              density="compact"
-              variant="outlined"
-              hide-details
-              :items="[
+            <v-select v-model="store.filters.role" label="Chọn vai trò" density="compact" variant="outlined"
+              hide-details :items="[
                 { value: 'ALL', label: 'Tất cả vai trò' },
                 ...store.metadata.roles.map(r => ({ value: r.value, label: r.label })),
-              ]"
-              item-title="label"
-              item-value="value"
-            />
+              ]" item-title="label" item-value="value" />
           </v-col>
 
           <!-- Lọc phòng ban -->
           <v-col cols="12" sm="6" md="3">
-            <v-select
-              v-model="store.filters.department"
-              label="Chọn Phòng Ban (Plan/Dept)"
-              density="compact"
-              variant="outlined"
-              hide-details
-              :items="[
-                { value: 'ALL', name: 'Tất cả phòng ban' },
+            <v-select v-model="store.filters.department" label="Chọn phòng ban" density="compact" variant="outlined"
+              hide-details :items="[
+                { id: 'ALL', name: 'Tất cả phòng ban' },
                 ...store.metadata.departments,
-              ]"
-              item-title="name"
-              item-value="id"
-            />
+              ]" item-title="name" item-value="id" />
           </v-col>
 
           <!-- Lọc trạng thái -->
           <v-col cols="12" sm="6" md="3">
-            <v-select
-              v-model="store.filters.status"
-              label="Chọn Trạng Thái"
-              density="compact"
-              variant="outlined"
-              hide-details
-              :items="[
+            <v-select v-model="store.filters.status" label="Chọn trạng thái" density="compact" variant="outlined"
+              hide-details :items="[
                 { value: 'ALL', title: 'Tất cả trạng thái' },
                 { value: 'ACTIVE', title: 'Đang hoạt động' },
                 { value: 'PENDING', title: 'Chờ kích hoạt' },
-                { value: 'INACTIVE', title: 'Tạm khóa / Ngưng' },
-              ]"
-            />
+                { value: 'INACTIVE', title: 'Tạm khóa' },
+              ]" />
           </v-col>
 
-          <!-- Lọc nhãn tag -->
+          <!-- Lọc nhãn phòng ban -->
           <v-col cols="12" sm="6" md="3">
-            <v-select
-              v-model="store.filters.tag"
-              label="Chọn Nhãn Phòng Ban (Tag)"
-              density="compact"
-              variant="outlined"
-              hide-details
-              :items="[
-                { value: 'ALL', title: 'Tất cả nhãn tag' },
+            <v-select v-model="store.filters.tag" label="Chọn nhãn phòng ban" density="compact" variant="outlined"
+              hide-details :items="[
+                { value: 'ALL', title: 'Tất cả nhãn' },
                 ...store.metadata.tags.map(t => ({ value: t.code, title: `${t.code} - ${t.name}` })),
-              ]"
-            />
+              ]" />
           </v-col>
         </v-row>
       </v-card-text>
 
-      <!-- Action Toolbar (Tìm kiếm, Export, Nút Add User) -->
+      <!-- Action Toolbar (Xuất dữ liệu, Tìm kiếm, Thêm người dùng — bố cục chuẩn Materio) -->
       <div class="pa-4 d-flex align-center justify-space-between flex-wrap gap-3">
-        <!-- Tìm kiếm -->
-        <div class="d-flex align-center gap-2 flex-grow-1" style="max-width: 360px;">
-          <v-text-field
-            v-model="store.filters.search"
-            placeholder="Tìm theo tên, email, username..."
-            prepend-inner-icon="ri-search-line"
-            density="compact"
-            variant="outlined"
-            hide-details
-            clearable
-            @input="onSearchInput"
-            @click:clear="store.fetchUsers"
-          />
+        <!-- Bên trái: Nút Xuất & Xóa hàng loạt -->
+        <div class="d-flex align-center gap-2 flex-wrap">
+          <v-btn color="secondary" variant="outlined" size="small" prepend-icon="ri-upload-2-line"
+            @click="exportUsersToCSV">
+            Xuất dữ liệu
+          </v-btn>
+
+          <v-btn v-if="selectedUserIds.length > 0" color="error" variant="tonal" size="small"
+            prepend-icon="ri-delete-bin-line" @click="handleBulkDelete">
+            Xóa đã chọn ({{ selectedUserIds.length }})
+          </v-btn>
         </div>
 
-        <!-- Các nút thao tác -->
-        <div class="d-flex align-center gap-2 flex-wrap">
-          <!-- Xóa hàng loạt khi có chọn dòng -->
-          <v-btn
-            v-if="selectedUserIds.length > 0"
-            color="error"
-            variant="tonal"
-            size="small"
-            prepend-icon="ri-delete-bin-line"
-            @click="handleBulkDelete"
-          >
-            Xóa ({{ selectedUserIds.length }})
-          </v-btn>
+        <!-- Bên phải: Tìm kiếm + Nút Thêm người dùng -->
+        <div class="d-flex align-center gap-3 flex-wrap flex-grow-1 justify-end">
+          <div style="min-width: 280px; max-width: 440px; width: 100%;">
+            <v-text-field v-model="store.filters.search" placeholder="Tìm kiếm người dùng..."
+              prepend-inner-icon="ri-search-line" density="comfortable" variant="outlined" hide-details clearable
+              @input="onSearchInput" @click:clear="store.fetchUsers" />
+          </div>
 
-          <!-- Xuất file CSV -->
-          <v-btn
-            color="secondary"
-            variant="outlined"
-            size="small"
-            prepend-icon="ri-download-2-line"
-            @click="exportUsersToCSV"
-          >
-            Xuất CSV
-          </v-btn>
-
-          <!-- Thêm người dùng mới (Nút màu tím Materio) -->
-          <v-btn
-            color="primary"
-            variant="flat"
-            size="small"
-            prepend-icon="ri-add-line"
-            @click="openAddDrawer"
-          >
-            + Thêm Người Dùng
+          <v-btn color="primary" variant="flat" size="small" prepend-icon="ri-add-line" @click="openAddDrawer">
+            Thêm người dùng mới
           </v-btn>
         </div>
       </div>
 
-      <!-- BẢNG DỮ LIỆU USER -->
+      <!-- BẢNG DỮ LIỆU NGƯỜI DÙNG -->
       <v-table hover density="comfortable" class="user-table">
         <thead>
-          <tr class="bg-surface-variant">
+          <tr class="table-header-row">
             <th style="width: 40px;" class="text-center">
-              <v-checkbox
-                :model-value="isAllSelected"
-                density="compact"
-                hide-details
-                @click.stop="toggleSelectAll"
-              />
+              <v-checkbox :model-value="isAllSelected" density="compact" hide-details @click.stop="toggleSelectAll" />
             </th>
             <th class="font-weight-bold text-uppercase text-caption">NGƯỜI DÙNG</th>
-            <th class="font-weight-bold text-uppercase text-caption">VAI TRÒ (ROLE)</th>
+            <th class="font-weight-bold text-uppercase text-caption">EMAIL</th>
+            <th class="font-weight-bold text-uppercase text-caption">VAI TRÒ</th>
             <th class="font-weight-bold text-uppercase text-caption">PHÒNG BAN</th>
-            <th class="font-weight-bold text-uppercase text-caption">NHÃN (TAGS)</th>
             <th class="font-weight-bold text-uppercase text-caption text-center">TRẠNG THÁI</th>
             <th class="font-weight-bold text-uppercase text-caption text-end">THAO TÁC</th>
           </tr>
@@ -548,137 +483,96 @@ const exportUsersToCSV = () => {
           <tr v-for="user in store.users" :key="user.id" class="user-row">
             <!-- Checkbox -->
             <td class="text-center">
-              <v-checkbox
-                v-model="selectedUserIds"
-                :value="user.id"
-                density="compact"
-                hide-details
-              />
+              <v-checkbox v-model="selectedUserIds" :value="user.id" density="compact" hide-details />
             </td>
 
-            <!-- Người dùng (Avatar + Họ tên + Username/Code) -->
+            <!-- Người dùng (Avatar + Họ tên + Tên đăng nhập — bấm vào mở trang Xem chi tiết) -->
             <td>
-              <div class="d-flex align-center gap-3 py-2">
+              <div class="d-flex align-center gap-3 py-2 cursor-pointer user-link-cell"
+                @click="goToUserDetail(user.id)">
                 <v-avatar size="38" class="border">
                   <v-img :src="user.avatar" />
                 </v-avatar>
                 <div>
-                  <div class="font-weight-bold text-body-2 text-truncate" style="max-width: 220px;">
+                  <div class="font-weight-bold text-body-2 text-truncate user-name-link" style="max-width: 280px;">
                     {{ user.fullName }}
                   </div>
                   <div class="text-caption text-medium-emphasis d-flex align-center gap-1">
-                    <span>{{ user.email }}</span>
-                    <span v-if="user.employeeCode" class="text-disabled">• {{ user.employeeCode }}</span>
+                    <span>@{{ user.username || user.employeeCode }}</span>
                   </div>
                 </div>
               </div>
             </td>
 
-            <!-- Vai trò (Role) -->
+            <!-- Email -->
             <td>
-              <v-chip
-                size="small"
-                variant="tonal"
-                :color="getRoleBadge(user.role).color"
-                class="font-weight-medium"
-              >
-                <v-icon :icon="getRoleBadge(user.role).icon" size="14" class="mr-1" />
-                {{ getRoleBadge(user.role).label }}
-              </v-chip>
+              <div class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 270px;">
+                {{ user.email }}
+              </div>
+            </td>
+
+            <!-- Vai trò -->
+            <td>
+              <div class="d-flex align-center gap-2">
+                <v-icon :icon="getRoleBadge(user.role).icon" :color="getRoleBadge(user.role).color" size="18" />
+                <span class="text-body-2 font-weight-medium">{{ getRoleBadge(user.role).label }}</span>
+              </div>
             </td>
 
             <!-- Phòng ban & Chức vụ -->
             <td>
-              <div class="text-body-2 font-weight-medium text-truncate" style="max-width: 180px;">
+              <div class="text-body-2 font-weight-medium text-truncate" style="max-width: 240px;">
                 {{ user.department }}
               </div>
-              <div class="text-caption text-medium-emphasis text-truncate" style="max-width: 180px;">
+              <div class="text-caption text-medium-emphasis text-truncate" style="max-width: 240px;">
                 {{ user.position }}
-              </div>
-            </td>
-
-            <!-- Nhãn (Tags) -->
-            <td>
-              <div class="d-flex align-center gap-1 flex-wrap" style="max-width: 160px;">
-                <v-chip
-                  v-for="t in user.tags"
-                  :key="t"
-                  size="x-small"
-                  variant="flat"
-                  :color="getTagColor(t)"
-                  class="font-weight-bold"
-                >
-                  {{ t }}
-                </v-chip>
-                <span v-if="!user.tags || user.tags.length === 0" class="text-caption text-disabled">
-                  —
-                </span>
               </div>
             </td>
 
             <!-- Trạng thái -->
             <td class="text-center">
-              <v-chip
-                size="x-small"
-                variant="tonal"
-                :color="getStatusBadge(user.status).color"
-                class="font-weight-bold cursor-pointer"
-                @click="handleToggleStatus(user)"
-              >
+              <v-chip size="small" variant="tonal" :color="getStatusBadge(user.status).color"
+                class="font-weight-medium cursor-pointer" @click="handleToggleStatus(user)">
                 {{ getStatusBadge(user.status).label }}
               </v-chip>
             </td>
 
-            <!-- Thao tác -->
+            <!-- Thao tác (Xóa, Xem chi tiết, Menu mở rộng — đúng chuẩn Materio) -->
             <td class="text-end">
               <div class="d-flex align-center justify-end gap-1">
-                <!-- Nút sửa -->
-                <v-tooltip text="Chỉnh sửa thông tin" location="top">
+                <!-- Nút Xóa nhanh -->
+                <v-tooltip v-if="user.role !== 'SUPER_ADMIN'" text="Xóa người dùng" location="top">
                   <template #activator="{ props: tipProps }">
-                    <v-btn
-                      v-bind="tipProps"
-                      icon="ri-edit-box-line"
-                      size="x-small"
-                      variant="text"
-                      color="primary"
-                      @click="openEditDrawer(user)"
-                    />
+                    <v-btn v-bind="tipProps" icon="ri-delete-bin-7-line" size="x-small" variant="text"
+                      color="medium-emphasis" @click="openDeleteConfirmDialog(user)" />
+                  </template>
+                </v-tooltip>
+
+                <!-- Nút Xem chi tiết (Con mắt chuẩn Materio) -->
+                <v-tooltip text="Xem chi tiết" location="top">
+                  <template #activator="{ props: tipProps }">
+                    <v-btn v-bind="tipProps" icon="ri-eye-line" size="x-small" variant="text" color="primary"
+                      @click="goToUserDetail(user.id)" />
                   </template>
                 </v-tooltip>
 
                 <!-- Menu thao tác bổ sung -->
                 <v-menu location="bottom end">
                   <template #activator="{ props: menuProps }">
-                    <v-btn
-                      v-bind="menuProps"
-                      icon="ri-more-2-line"
-                      size="x-small"
-                      variant="text"
-                      color="grey"
-                    />
+                    <v-btn v-bind="menuProps" icon="ri-more-2-line" size="x-small" variant="text"
+                      color="medium-emphasis" />
                   </template>
                   <v-list density="compact" class="pa-1">
-                    <!-- Đổi mật khẩu -->
-                    <v-list-item
-                      prepend-icon="ri-key-2-line"
-                      title="Đặt lại mật khẩu"
-                      @click="openResetPasswordDialog(user)"
-                    />
-                    <!-- Khóa / Mở khóa -->
-                    <v-list-item
-                      :prepend-icon="user.status === 'ACTIVE' ? 'ri-lock-line' : 'ri-lock-unlock-line'"
-                      :title="user.status === 'ACTIVE' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'"
-                      @click="handleToggleStatus(user)"
-                    />
-                    <v-divider class="my-1" />
-                    <!-- Xóa -->
-                    <v-list-item
-                      v-if="user.role !== 'SUPER_ADMIN'"
-                      prepend-icon="ri-delete-bin-line"
-                      title="Xóa người dùng"
-                      class="text-error"
-                      @click="openDeleteConfirmDialog(user)"
-                    />
+                    <v-list-item prepend-icon="ri-eye-line" title="Xem chi tiết" @click="goToUserDetail(user.id)" />
+                    <v-list-item prepend-icon="ri-edit-box-line" title="Chỉnh sửa" @click="openEditDrawer(user)" />
+                    <v-list-item prepend-icon="ri-key-2-line" title="Đặt lại mật khẩu"
+                      @click="openResetPasswordDialog(user)" />
+                    <v-list-item :prepend-icon="user.status === 'ACTIVE' ? 'ri-lock-line' : 'ri-lock-unlock-line'"
+                      :title="user.status === 'ACTIVE' ? 'Tạm khóa tài khoản' : 'Kích hoạt tài khoản'"
+                      @click="handleToggleStatus(user)" />
+                    <v-divider v-if="user.role !== 'SUPER_ADMIN'" class="my-1" />
+                    <v-list-item v-if="user.role !== 'SUPER_ADMIN'" prepend-icon="ri-delete-bin-line"
+                      title="Xóa người dùng" class="text-error" @click="openDeleteConfirmDialog(user)" />
                   </v-list>
                 </v-menu>
               </div>
@@ -690,42 +584,26 @@ const exportUsersToCSV = () => {
       <!-- Phân trang (Pagination footer) -->
       <div class="pa-4 border-t d-flex align-center justify-space-between flex-wrap gap-3">
         <div class="text-caption text-medium-emphasis">
-          Hiển thị <strong>{{ store.users.length }}</strong> trong tổng số <strong>{{ store.totalUsers }}</strong> người dùng
+          Hiển thị <strong>{{ store.users.length }}</strong> trong tổng số <strong>{{ store.totalUsers }}</strong> người
+          dùng
         </div>
 
         <div class="d-flex align-center gap-2">
           <!-- Chọn số dòng / trang -->
-          <v-select
-            v-model="store.itemsPerPage"
-            :items="[10, 25, 50]"
-            density="compact"
-            variant="outlined"
-            hide-details
-            style="width: 85px;"
-          />
+          <v-select v-model="store.itemsPerPage" :items="[10, 25, 50]" density="compact" variant="outlined" hide-details
+            style="width: 85px;" />
           <!-- Chuyển trang -->
-          <v-pagination
-            v-model="store.currentPage"
-            :length="store.totalPages"
-            :total-visible="5"
-            density="compact"
-            size="small"
-          />
+          <v-pagination v-model="store.currentPage" :length="store.totalPages" :total-visible="5" density="compact"
+            size="small" />
         </div>
       </div>
     </v-card>
 
     <!-- 3. NAVIGATION DRAWER: THÊM / SỬA NGƯỜI DÙNG -->
-    <v-navigation-drawer
-      v-model="isDrawerOpen"
-      location="right"
-      temporary
-      width="440"
-      class="elevation-4"
-    >
+    <v-navigation-drawer v-model="isDrawerOpen" location="right" temporary width="560" class="elevation-4">
       <div class="d-flex flex-column h-100">
         <!-- Header Drawer -->
-        <div class="pa-4 border-b d-flex align-center justify-space-between bg-surface-variant">
+        <div class="pa-4 border-b d-flex align-center justify-space-between drawer-header-soft">
           <div class="text-subtitle-1 font-weight-bold d-flex align-center gap-2">
             <v-icon :icon="isEditing ? 'ri-user-settings-line' : 'ri-user-add-line'" color="primary" />
             {{ isEditing ? 'Chỉnh Sửa Người Dùng' : 'Thêm Người Dùng Mới' }}
@@ -736,106 +614,49 @@ const exportUsersToCSV = () => {
         <!-- Body Drawer -->
         <div class="pa-5 flex-grow-1 overflow-y-auto">
           <!-- Họ và tên -->
-          <v-text-field
-            v-model="userForm.fullName"
-            label="Họ và tên *"
-            placeholder="VD: Nguyễn Văn An"
-            variant="outlined"
-            density="comfortable"
-            prepend-inner-icon="ri-user-line"
-            class="mb-4"
-          />
+          <v-text-field v-model="userForm.fullName" label="Họ và tên *" placeholder="VD: Nguyễn Văn An"
+            variant="outlined" density="comfortable" prepend-inner-icon="ri-user-line" class="mb-4" />
 
           <!-- Email -->
-          <v-text-field
-            v-model="userForm.email"
-            label="Địa chỉ Email *"
-            placeholder="an.nguyen@datvietso.vn"
-            type="email"
-            variant="outlined"
-            density="comfortable"
-            prepend-inner-icon="ri-mail-line"
-            class="mb-4"
-          />
+          <v-text-field v-model="userForm.email" label="Địa chỉ Email *" placeholder="an.nguyen@datvietso.vn"
+            type="email" variant="outlined" density="comfortable" prepend-inner-icon="ri-mail-line" class="mb-4" />
 
           <!-- Username & Số điện thoại -->
           <v-row dense class="mb-2">
             <v-col cols="6">
-              <v-text-field
-                v-model="userForm.username"
-                label="Tên đăng nhập"
-                placeholder="an.nguyen"
-                variant="outlined"
-                density="comfortable"
-              />
+              <v-text-field v-model="userForm.username" label="Tên đăng nhập" placeholder="an.nguyen" variant="outlined"
+                density="comfortable" />
             </v-col>
             <v-col cols="6">
-              <v-text-field
-                v-model="userForm.phone"
-                label="Số điện thoại"
-                placeholder="0912345678"
-                variant="outlined"
-                density="comfortable"
-              />
+              <v-text-field v-model="userForm.phone" label="Số điện thoại" placeholder="0912345678" variant="outlined"
+                density="comfortable" />
             </v-col>
           </v-row>
 
-          <!-- Vai trò (Role) -->
-          <v-select
-            v-model="userForm.role"
-            label="Vai trò (Role) *"
-            :items="store.metadata.roles"
-            item-title="label"
-            item-value="value"
-            variant="outlined"
-            density="comfortable"
-            prepend-inner-icon="ri-shield-user-line"
-            class="mb-4"
-          />
+          <!-- Vai trò -->
+          <v-select v-model="userForm.role" label="Vai trò *" :items="store.metadata.roles" item-title="label"
+            item-value="value" variant="outlined" density="comfortable" prepend-inner-icon="ri-shield-user-line"
+            class="mb-4" />
 
           <!-- Phòng ban & Chức vụ -->
           <v-row dense class="mb-2">
             <v-col cols="6">
-              <v-select
-                v-model="userForm.departmentId"
-                label="Phòng ban"
-                :items="store.metadata.departments"
-                item-title="name"
-                item-value="id"
-                variant="outlined"
-                density="comfortable"
-              />
+              <v-select v-model="userForm.departmentId" label="Phòng ban" :items="store.metadata.departments"
+                item-title="name" item-value="id" variant="outlined" density="comfortable" />
             </v-col>
             <v-col cols="6">
-              <v-select
-                v-model="userForm.positionId"
-                label="Chức vụ"
-                :items="store.metadata.positions"
-                item-title="title"
-                item-value="id"
-                variant="outlined"
-                density="comfortable"
-              />
+              <v-select v-model="userForm.positionId" label="Chức vụ" :items="store.metadata.positions"
+                item-title="title" item-value="id" variant="outlined" density="comfortable" />
             </v-col>
           </v-row>
 
-          <!-- Nhãn phòng ban (Tags) -->
+          <!-- Nhãn phòng ban -->
           <div class="mb-4">
             <label class="text-caption font-weight-bold text-medium-emphasis d-block mb-1">
-              NHÃN PHÒNG BAN (TAGS - CHAT N-N)
+              NHÃN PHÒNG BAN
             </label>
-            <v-select
-              v-model="userForm.tags"
-              :items="store.metadata.tags"
-              item-title="code"
-              item-value="code"
-              multiple
-              chips
-              closable-chips
-              variant="outlined"
-              density="comfortable"
-              placeholder="Chọn các nhãn phòng ban..."
-            >
+            <v-select v-model="userForm.tags" :items="store.metadata.tags" item-title="code" item-value="code" multiple
+              chips closable-chips variant="outlined" density="comfortable" placeholder="Chọn các nhãn phòng ban...">
               <template #chip="{ item, props }">
                 <v-chip v-bind="props" size="small" :color="getTagColor(item.raw.code)" variant="flat">
                   {{ item.raw.code }} - {{ item.raw.name }}
@@ -845,30 +666,18 @@ const exportUsersToCSV = () => {
           </div>
 
           <!-- Trạng thái -->
-          <v-select
-            v-model="userForm.status"
-            label="Trạng thái tài khoản"
-            :items="[
-              { value: 'ACTIVE', title: 'Hoạt động (Active)' },
-              { value: 'PENDING', title: 'Chờ kích hoạt (Pending)' },
-              { value: 'INACTIVE', title: 'Tạm khóa (Inactive)' },
-              { value: 'SUSPENDED', title: 'Ngưng vĩnh viễn (Suspended)' },
-            ]"
-            variant="outlined"
-            density="comfortable"
-            class="mb-4"
-          />
+          <v-select v-model="userForm.status" label="Trạng thái tài khoản" :items="[
+            { value: 'ACTIVE', title: 'Đang hoạt động' },
+            { value: 'PENDING', title: 'Chờ kích hoạt' },
+            { value: 'INACTIVE', title: 'Tạm khóa' },
+            { value: 'SUSPENDED', title: 'Ngưng vĩnh viễn' },
+          ]" variant="outlined" density="comfortable" class="mb-4" />
 
           <!-- Mật khẩu -->
-          <v-text-field
-            v-model="userForm.password"
+          <v-text-field v-model="userForm.password"
             :label="isEditing ? 'Đổi mật khẩu mới (để trống nếu không đổi)' : 'Mật khẩu khởi tạo *'"
-            placeholder="Mặc định: 123456"
-            type="password"
-            variant="outlined"
-            density="comfortable"
-            prepend-inner-icon="ri-lock-password-line"
-          />
+            placeholder="Mặc định: 123456" type="password" variant="outlined" density="comfortable"
+            prepend-inner-icon="ri-lock-password-line" />
         </div>
 
         <!-- Footer Drawer -->
@@ -884,7 +693,7 @@ const exportUsersToCSV = () => {
     </v-navigation-drawer>
 
     <!-- 4. DIALOG ĐẶT LẠI MẬT KHẨU -->
-    <v-dialog v-model="isResetPassDialogOpen" max-width="420">
+    <v-dialog v-model="isResetPassDialogOpen" max-width="520">
       <v-card class="rounded-lg">
         <v-card-title class="pa-4 d-flex align-center justify-space-between border-b">
           <div class="text-subtitle-1 font-weight-bold d-flex align-center gap-2">
@@ -895,15 +704,11 @@ const exportUsersToCSV = () => {
         </v-card-title>
         <v-card-text class="pa-4">
           <div class="text-body-2 mb-3">
-            Đặt lại mật khẩu cho tài khoản: <strong>{{ resetPassTargetUser?.fullName }}</strong> ({{ resetPassTargetUser?.email }}).
+            Đặt lại mật khẩu cho tài khoản: <strong>{{ resetPassTargetUser?.fullName }}</strong> ({{
+              resetPassTargetUser?.email }}).
           </div>
-          <v-text-field
-            v-model="newResetPassword"
-            label="Mật khẩu mới"
-            variant="outlined"
-            density="comfortable"
-            placeholder="123456"
-          />
+          <v-text-field v-model="newResetPassword" label="Mật khẩu mới" variant="outlined" density="comfortable"
+            placeholder="123456" />
         </v-card-text>
         <v-divider />
         <v-card-actions class="pa-4 justify-end gap-2">
@@ -921,7 +726,9 @@ const exportUsersToCSV = () => {
           Xác Nhận Xóa Tài Khoản
         </v-card-title>
         <v-card-text class="pa-4 text-body-2">
-          Bạn có chắc chắn muốn xóa tài khoản <strong>{{ deleteTargetUser?.fullName }}</strong> ({{ deleteTargetUser?.email }})?
+          Bạn có chắc chắn muốn xóa tài khoản <strong>{{ deleteTargetUser?.fullName }}</strong> ({{
+            deleteTargetUser?.email
+          }})?
           <div class="text-caption text-error mt-2 font-weight-medium">
             * Hành động này sẽ xóa vĩnh viễn quyền truy cập và dữ liệu liên kết. Không thể hoàn tác.
           </div>
@@ -944,6 +751,7 @@ const exportUsersToCSV = () => {
 .stats-card {
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
+
 .stats-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
@@ -953,11 +761,33 @@ const exportUsersToCSV = () => {
   border-collapse: collapse;
 }
 
+.table-header-row,
+.drawer-header-soft {
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
+}
+
 .user-row:hover {
   background-color: rgba(var(--v-theme-on-surface), 0.03);
 }
 
-.gap-1 { gap: 4px; }
-.gap-2 { gap: 8px; }
-.gap-3 { gap: 12px; }
+.user-link-cell:hover .user-name-link {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
+}
+
+.cursor-pointer {
+  cursor: pointer;
+}
+
+.gap-1 {
+  gap: 4px;
+}
+
+.gap-2 {
+  gap: 8px;
+}
+
+.gap-3 {
+  gap: 12px;
+}
 </style>

@@ -44,8 +44,8 @@ const isPasswordVisible = ref(false)
             class="d-flex"
             v-html="logo"
           />
-          <h2 class="font-weight-medium text-2xl text-uppercase">
-            Materio
+          <h2 class="font-weight-bold text-2xl text-uppercase text-primary">
+            Đất Việt
           </h2>
         </RouterLink>
       </VCardItem>

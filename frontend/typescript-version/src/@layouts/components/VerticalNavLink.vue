@@ -26,6 +26,7 @@ defineProps<{
         {{ item.title }}
       </span>
       <span
+        v-if="item.badgeContent"
         class="nav-item-badge"
         :class="item.badgeClass"
       >

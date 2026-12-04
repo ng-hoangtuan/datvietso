@@ -1,0 +1,13 @@
+{
+  "name": "datvietso",
+  "version": "1.0.0",
+  "description": "Hệ thống quản trị nội bộ: Chat realtime, Quản lý tài sản, Kanban, CRM, Lịch",
+  "scripts": {
+    "setup": "npm --prefix backend run setup",
+    "seed": "npm --prefix backend run seed:all",
+    "migrate": "npm --prefix backend run migrate",
+    "migrate:fresh": "npm --prefix backend run seed:all",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend/typescript-version run dev"
+  }
+}

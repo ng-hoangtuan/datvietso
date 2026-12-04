@@ -2,23 +2,20 @@
 import VerticalNavSectionTitle from '@/@layouts/components/VerticalNavSectionTitle.vue'
 import VerticalNavGroup from '@layouts/components/VerticalNavGroup.vue'
 import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
+import { useNotificationCenterStore } from '@/stores/useNotificationCenterStore'
+
+const notifStore = useNotificationCenterStore()
 </script>
 
 <template>
   <!-- 👉 Dashboards -->
   <VerticalNavGroup :item="{
     title: 'Dashboards',
-    badgeContent: '5',
-    badgeClass: 'bg-error',
     icon: 'ri-home-smile-line',
   }">
     <VerticalNavLink :item="{
       title: 'Analytics',
       to: '/dashboard',
-    }" />
-    <VerticalNavLink :item="{
-      title: 'CRM',
-      to: '/crm/customers',
     }" />
     <VerticalNavLink :item="{
       title: 'ECommerce',
@@ -93,44 +90,48 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
   <VerticalNavSectionTitle :item="{
     heading: 'Apps & Pages',
   }" />
-  <!-- <VerticalNavLink
-    :item="{
-      title: 'Email',
-      icon: 'ri-mail-line',
-      href: 'https://demos.themeselection.com/materio-vuetify-vuejs-admin-template/demo-1/apps/email',
-      target: '_blank',
-      badgeContent: 'Pro',
-      badgeClass: 'bg-light-primary text-primary',
-    }"
-  /> -->
-  <!-- 👉 Phân hệ CRM & Kanban (Dropdown giống nhóm Dashboards) -->
+  <!-- 👉 Phân hệ CRM B2B chuẩn theo Docs/tabCRM.md -->
   <VerticalNavGroup :item="{
     title: 'CRM',
-    badgeContent: '4',
-    badgeClass: 'bg-primary',
-    icon: 'ri-customer-service-2-line',
+    icon: 'ri-filter-3-line',
   }">
     <VerticalNavLink :item="{
-      title: 'Tiềm năng (Leads)',
+      title: 'Khách hàng tiềm năng',
+      icon: 'ri-user-search-line',
       to: '/crm/leads',
     }" />
     <VerticalNavLink :item="{
-      title: 'Khách hàng',
-      to: '/crm/customers',
-    }" />
-    <VerticalNavLink :item="{
-      title: 'Cơ hội (Deals)',
+      title: 'Quy trình & Thương vụ',
+      icon: 'ri-git-merge-line',
       to: '/crm/deals',
     }" />
     <VerticalNavLink :item="{
-      title: 'Kanban',
-      to: '/crm/kanban',
+      title: 'Khách hàng tổ chức',
+      icon: 'ri-building-2-line',
+      to: '/crm/accounts',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Danh mục sản phẩm',
+      icon: 'ri-box-3-line',
+      to: '/crm/products',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Báo cáo kinh doanh',
+      icon: 'ri-bar-chart-box-line',
+      to: '/crm/reports',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Cấu hình CRM',
+      icon: 'ri-settings-4-line',
+      to: '/crm/settings',
     }" />
   </VerticalNavGroup>
   <VerticalNavLink :item="{
     title: 'Trò Chuyện',
     icon: 'ri-wechat-line',
     to: '/chat',
+    badgeContent: notifStore.chatUnreadTotal > 0 ? String(notifStore.chatUnreadTotal) : undefined,
+    badgeClass: notifStore.chatUnreadTotal > 0 ? 'bg-error' : undefined,
   }" />
   <VerticalNavLink :item="{
     title: 'Lịch Công Việc',
@@ -138,20 +139,43 @@ import VerticalNavLink from '@layouts/components/VerticalNavLink.vue'
     to: '/calendar',
   }" />
 
-  <VerticalNavLink :item="{
-    title: 'Quản lý Tài sản',
-    icon: 'ri-archive-line',
-    to: '/assets',
-  }" />
+  <!-- 👉 Phân hệ Quản lý Bảo hành: chỉ hiển thị số thông báo thực tế khi có cảnh báo -->
+  <VerticalNavGroup :item="{
+    title: 'Quản lý Bảo hành',
+    icon: 'ri-shield-check-line',
+    badgeContent: notifStore.warrantyTotalCount > 0 ? String(notifStore.warrantyTotalCount) : undefined,
+    badgeClass: notifStore.warrantyTotalCount > 0 ? 'bg-error' : undefined,
+  }">
+    <VerticalNavLink :item="{
+      title: 'Phần mềm',
+      icon: 'ri-apps-2-line',
+      to: '/assets/software',
+      badgeContent: notifStore.softwareCount > 0 ? String(notifStore.softwareCount) : undefined,
+      badgeClass: notifStore.softwareCount > 0 ? 'bg-warning' : undefined,
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Phần cứng',
+      icon: 'ri-computer-line',
+      to: '/assets/hardware',
+      badgeContent: notifStore.hardwareCount > 0 ? String(notifStore.hardwareCount) : undefined,
+      badgeClass: notifStore.hardwareCount > 0 ? 'bg-error' : undefined,
+    }" />
+  </VerticalNavGroup>
 
-  <!-- 👉 Quản lý Người Dùng (apps/user/list) -->
+  <!-- 👉 Quản lý Người Dùng: 2 tab Danh sách & Xem chi tiết chuẩn Materio tiếng Việt -->
   <VerticalNavGroup :item="{
     title: 'Người Dùng',
     icon: 'ri-user-settings-line',
   }">
     <VerticalNavLink :item="{
       title: 'Danh sách',
+      icon: 'ri-list-check-2',
       to: '/apps/user/list',
+    }" />
+    <VerticalNavLink :item="{
+      title: 'Xem chi tiết',
+      icon: 'ri-user-search-line',
+      to: '/apps/user/view',
     }" />
   </VerticalNavGroup>
 

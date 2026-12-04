@@ -17,6 +17,7 @@ export interface AuthUser {
   role: 'SUPER_ADMIN' | 'ADMIN' | 'HR_MANAGER' | 'DEPT_MANAGER' | 'EMPLOYEE'
   department: string
   position: string
+  mustChangePassword?: boolean
 }
 
 export interface DemoAccount {
@@ -35,9 +36,9 @@ export const useAuthStore = defineStore('auth', () => {
   const router = useRouter()
   const chatStore = useChatStore()
 
-  // Khởi tạo từ LocalStorage nếu có
-  const storedUser = localStorage.getItem('dvs_user')
-  const storedToken = localStorage.getItem('dvs_token')
+  // Khởi tạo từ LocalStorage hoặc SessionStorage nếu có
+  const storedUser = localStorage.getItem('dvs_user') || sessionStorage.getItem('dvs_user')
+  const storedToken = localStorage.getItem('dvs_token') || sessionStorage.getItem('dvs_token')
 
   const user = ref<AuthUser | null>(storedUser ? JSON.parse(storedUser) : null)
   const token = ref<string | null>(storedToken || null)
@@ -143,6 +144,12 @@ export const useAuthStore = defineStore('auth', () => {
       token.value = data.token
       user.value = data.user
 
+      // Xóa sạch session cũ ở cả 2 storage trước khi lưu phiên mới
+      localStorage.removeItem('dvs_token')
+      localStorage.removeItem('dvs_user')
+      sessionStorage.removeItem('dvs_token')
+      sessionStorage.removeItem('dvs_user')
+
       if (remember) {
         localStorage.setItem('dvs_token', data.token)
         localStorage.setItem('dvs_user', JSON.stringify(data.user))
@@ -162,6 +169,26 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       isLoading.value = false
     }
+  }
+
+  // Đổi mật khẩu
+  const changePassword = async (newPassword: string) => {
+    if (!token.value) throw new Error('Chưa đăng nhập!')
+    const res = await fetch(`${API_AUTH}/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token.value}`,
+      },
+      body: JSON.stringify({ newPassword }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Đổi mật khẩu thất bại!')
+    if (user.value) {
+      user.value.mustChangePassword = false
+      localStorage.setItem('dvs_user', JSON.stringify(user.value))
+    }
+    return data
   }
 
   // Đăng xuất
@@ -187,6 +214,7 @@ export const useAuthStore = defineStore('auth', () => {
     isDemoMode,
     loadConfig,
     login,
+    changePassword,
     logout,
   }
 })

@@ -104,7 +104,7 @@ module.exports = function permissionRoutes(db, io) {
         .toArray();
 
       // Nhóm permissions theo Module
-      const modules = ['QLTS', 'LICENSE', 'CRM', 'CHAT', 'IAM'];
+      const modules = ['QLTS', 'LICENSE', 'CHAT', 'IAM'];
       const byModule = {};
       for (const m of modules) {
         byModule[m] = permissions.filter(p => p.module === m);

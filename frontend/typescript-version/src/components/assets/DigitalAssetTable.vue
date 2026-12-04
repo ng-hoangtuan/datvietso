@@ -433,7 +433,7 @@ const submitRenew = async () => {
     </template>
 
     <!-- Modal Gia Hạn Bản Quyền / Thuê Bao -->
-    <v-dialog :model-value="!!renewDialog" max-width="540" persistent @update:model-value="renewDialog = null">
+    <v-dialog :model-value="!!renewDialog" max-width="680" persistent @update:model-value="renewDialog = null">
       <v-card v-if="renewDialog" class="rounded-lg">
         <v-card-title class="px-5 pt-4 pb-2 text-h6 font-weight-bold d-flex align-center justify-space-between">
           <div class="d-flex align-center gap-2">
@@ -526,7 +526,7 @@ const submitRenew = async () => {
     </v-dialog>
 
     <!-- Nhập thêm key -->
-    <v-dialog :model-value="!!keysDialog" max-width="520" @update:model-value="keysDialog = null">
+    <v-dialog :model-value="!!keysDialog" max-width="720" @update:model-value="keysDialog = null">
       <v-card v-if="keysDialog" class="rounded-lg">
         <v-card-title class="px-5 pt-4 pb-2 text-h6 font-weight-bold">
           Nhập thêm key — {{ keysDialog.name }}

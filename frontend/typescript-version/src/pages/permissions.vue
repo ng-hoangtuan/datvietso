@@ -253,7 +253,7 @@ const openAddRoleDialog = () => {
   formRoleName.value = 'Vai trò tùy chỉnh mới'
   formDataScope.value = 'DEPARTMENT'
   formRoleTemplate.value = null
-  formPermCodes.value = ['qlts.view', 'pool.view', 'crm.view']
+  formPermCodes.value = ['qlts.view', 'pool.view']
   formNote.value = 'Tạo nhóm quyền mới'
   editDialogOpen.value = true
 }
@@ -784,30 +784,7 @@ const formatDate = (d: any) => {
                   </td>
                 </tr>
 
-                <!-- Hàng 4: CRM & Kanban Khách Hàng -->
-                <tr>
-                  <td class="font-weight-bold text-body-2">
-                    <v-icon icon="ri-building-line" color="warning" size="18" class="mr-1" />
-                    CRM &amp; Khách Hàng
-                  </td>
-                  <td colspan="3">
-                    <div class="d-flex flex-wrap gap-4 align-center">
-                      <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn :model-value="formPermCodes.includes('crm.view')" color="primary"
-                          density="compact" @click="togglePerm('crm.view')" />
-                        <span class="text-body-2">Xem khách hàng (crm.view)</span>
-                      </label>
-
-                      <label class="d-flex align-center gap-1 cursor-pointer">
-                        <v-checkbox-btn :model-value="formPermCodes.includes('crm.manage')" color="primary"
-                          density="compact" @click="togglePerm('crm.manage')" />
-                        <span class="text-body-2">Thêm / Sửa khách hàng (crm.manage)</span>
-                      </label>
-                    </div>
-                  </td>
-                </tr>
-
-                <!-- Hàng 5: Chat & Tag Phòng Ban -->
+                <!-- Hàng 4: Chat & Tag Phòng Ban -->
                 <tr>
                   <td class="font-weight-bold text-body-2">
                     <v-icon icon="ri-wechat-line" color="success" size="18" class="mr-1" />

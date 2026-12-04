@@ -71,6 +71,7 @@ const handleWheel = (e: WheelEvent) => {
 const categoryScrollRef = ref<HTMLElement | null>(null)
 const canScrollLeft = ref(false)
 const canScrollRight = ref(false)
+let resizeObserver: ResizeObserver | null = null
 
 const checkScrollability = () => {
   const el = categoryScrollRef.value
@@ -79,18 +80,44 @@ const checkScrollability = () => {
   canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
 }
 
+const setupScrollabilityObservers = () => {
+  if (typeof window !== 'undefined' && 'ResizeObserver' in window && categoryScrollRef.value) {
+    resizeObserver?.disconnect()
+    resizeObserver = new ResizeObserver(() => {
+      checkScrollability()
+    })
+    resizeObserver.observe(categoryScrollRef.value)
+  }
+}
+
 const scrollCategory = (direction: 'left' | 'right') => {
   const el = categoryScrollRef.value
   if (!el) return
   const offset = direction === 'left' ? -150 : 150
   el.scrollBy({ left: offset, behavior: 'smooth' })
+  setTimeout(checkScrollability, 200)
 }
 
 // Chuyển đổi con lăn chuột (Mouse Wheel) thành cuộn ngang với non-passive listener để chặn cuộn dọc
 const handleCategoryWheel = (e: WheelEvent) => {
   const el = categoryScrollRef.value
   if (!el) return
-  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+
+  // Bắt cả deltaY (chuột con lăn thông thường) lẫn deltaX (touchpad hoặc chuột có bánh lăn ngang)
+  let delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+
+  // Chuẩn hóa đơn vị đo deltaMode (0: Pixel, 1: Line, 2: Page)
+  if (e.deltaMode === 1) {
+    delta *= 36
+  } else if (e.deltaMode === 2) {
+    delta *= 300
+  }
+
+  // Tăng độ mượt mà cho con lăn chuột
+  if (Math.abs(delta) < 15 && delta !== 0) {
+    delta = Math.sign(delta) * 20
+  }
+
   if (delta !== 0) {
     e.preventDefault()
     el.scrollLeft += delta
@@ -98,38 +125,43 @@ const handleCategoryWheel = (e: WheelEvent) => {
   }
 }
 
-// Kéo thả chuột ngang (Mouse drag-to-scroll)
+// Kéo thả chuột ngang (Mouse drag-to-scroll toàn diện với window event)
 const isMouseDown = ref(false)
 let isDragging = false
 let startX = 0
 let scrollLeftStart = 0
 
 const handleMouseDown = (e: MouseEvent) => {
+  if (e.button !== 0) return
   const el = categoryScrollRef.value
   if (!el) return
+
   isMouseDown.value = true
   isDragging = false
-  startX = e.pageX - el.offsetLeft
+  startX = e.pageX
   scrollLeftStart = el.scrollLeft
-}
 
-const handleMouseMove = (e: MouseEvent) => {
-  if (!isMouseDown.value || !categoryScrollRef.value) return
-  const el = categoryScrollRef.value
-  const x = e.pageX - el.offsetLeft
-  const walk = (x - startX) * 1.5
-  if (Math.abs(walk) > 4) {
-    isDragging = true
+  const onMouseMove = (moveEvent: MouseEvent) => {
+    if (!isMouseDown.value || !categoryScrollRef.value) return
+    const dx = moveEvent.pageX - startX
+    if (Math.abs(dx) > 3) {
+      isDragging = true
+    }
+    categoryScrollRef.value.scrollLeft = scrollLeftStart - dx
+    checkScrollability()
   }
-  el.scrollLeft = scrollLeftStart - walk
-  checkScrollability()
-}
 
-const handleMouseUp = () => {
-  isMouseDown.value = false
-  setTimeout(() => {
-    isDragging = false
-  }, 60)
+  const onMouseUp = () => {
+    isMouseDown.value = false
+    window.removeEventListener('mousemove', onMouseMove)
+    window.removeEventListener('mouseup', onMouseUp)
+    setTimeout(() => {
+      isDragging = false
+    }, 60)
+  }
+
+  window.addEventListener('mousemove', onMouseMove)
+  window.addEventListener('mouseup', onMouseUp)
 }
 
 const handleChipClick = (action: () => void) => {
@@ -137,13 +169,37 @@ const handleChipClick = (action: () => void) => {
   action()
 }
 
+watch(categoryScrollRef, el => {
+  if (el) {
+    setupScrollabilityObservers()
+    checkScrollability()
+    setTimeout(checkScrollability, 100)
+    setTimeout(checkScrollability, 300)
+  }
+})
+
+watch(
+  [() => hasCustomerSupportAccess.value, () => store.departmentTags, () => store.selectedCategory],
+  () => {
+    nextTick(() => {
+      checkScrollability()
+      setTimeout(checkScrollability, 100)
+    })
+  },
+  { deep: true }
+)
+
 onMounted(() => {
   const el = categoryScrollRef.value
   if (el) {
     el.addEventListener('wheel', handleCategoryWheel, { passive: false })
+    setupScrollabilityObservers()
     nextTick(() => checkScrollability())
   }
   window.addEventListener('resize', checkScrollability)
+  setTimeout(checkScrollability, 100)
+  setTimeout(checkScrollability, 300)
+  setTimeout(checkScrollability, 600)
 })
 
 onBeforeUnmount(() => {
@@ -151,6 +207,7 @@ onBeforeUnmount(() => {
   if (el) {
     el.removeEventListener('wheel', handleCategoryWheel)
   }
+  resizeObserver?.disconnect()
   window.removeEventListener('resize', checkScrollability)
 })
 </script>
@@ -185,14 +242,18 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Phân loại kênh (Hỗ trợ cuộn chuột ngang, kéo chuột & nút chuyển) -->
-      <div v-if="!isCustomer" class="category-nav-container d-flex align-center position-relative">
+      <div
+        v-if="!isCustomer"
+        class="category-nav-container d-flex align-center position-relative my-1"
+        @wheel.prevent="handleCategoryWheel"
+      >
         <v-btn
           v-show="canScrollLeft"
           icon="ri-arrow-left-s-line"
           size="x-small"
-          variant="tonal"
+          variant="flat"
           density="compact"
-          color="secondary"
+          color="primary"
           class="category-scroll-btn btn-left flex-shrink-0 mr-1"
           @click="scrollCategory('left')"
         />
@@ -202,16 +263,15 @@ onBeforeUnmount(() => {
           class="d-flex align-center gap-1 overflow-x-auto pb-1 category-chips-wrapper flex-grow-1"
           :class="{ 'is-grabbing': isMouseDown }"
           @mousedown="handleMouseDown"
-          @mousemove="handleMouseMove"
-          @mouseup="handleMouseUp"
-          @mouseleave="handleMouseUp"
           @scroll="checkScrollability"
+          @wheel.prevent="handleCategoryWheel"
         >
           <v-chip
             size="x-small"
             :variant="store.selectedCategory === 'ALL' ? 'flat' : 'tonal'"
             :color="store.selectedCategory === 'ALL' ? 'primary' : 'default'"
             class="cursor-pointer font-weight-medium flex-shrink-0"
+            draggable="false"
             @click="handleChipClick(() => store.selectedCategory = 'ALL')"
           >
             Tất cả
@@ -221,6 +281,7 @@ onBeforeUnmount(() => {
             :variant="store.selectedCategory === 'CHANNELS' ? 'flat' : 'tonal'"
             :color="store.selectedCategory === 'CHANNELS' ? 'primary' : 'default'"
             class="cursor-pointer font-weight-medium flex-shrink-0"
+            draggable="false"
             @click="handleChipClick(() => store.selectedCategory = 'CHANNELS')"
           >
             <v-icon icon="ri-building-line" size="12" class="mr-1" />
@@ -231,6 +292,7 @@ onBeforeUnmount(() => {
             :variant="store.selectedCategory === 'DIRECT_GROUP' ? 'flat' : 'tonal'"
             :color="store.selectedCategory === 'DIRECT_GROUP' ? 'primary' : 'default'"
             class="cursor-pointer font-weight-medium flex-shrink-0"
+            draggable="false"
             @click="handleChipClick(() => store.selectedCategory = 'DIRECT_GROUP')"
           >
             <v-icon icon="ri-user-voice-line" size="12" class="mr-1" />
@@ -242,6 +304,7 @@ onBeforeUnmount(() => {
             :variant="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'flat' : 'tonal'"
             :color="store.selectedCategory === 'CUSTOMER_SUPPORT' ? 'primary' : 'default'"
             class="cursor-pointer font-weight-medium flex-shrink-0"
+            draggable="false"
             @click="handleChipClick(() => store.selectedCategory = 'CUSTOMER_SUPPORT')"
           >
             <v-icon icon="ri-customer-service-2-line" size="12" class="mr-1" />
@@ -253,9 +316,9 @@ onBeforeUnmount(() => {
           v-show="canScrollRight"
           icon="ri-arrow-right-s-line"
           size="x-small"
-          variant="tonal"
+          variant="flat"
           density="compact"
-          color="secondary"
+          color="primary"
           class="category-scroll-btn btn-right flex-shrink-0 ml-1"
           @click="scrollCategory('right')"
         />
@@ -523,31 +586,36 @@ onBeforeUnmount(() => {
 
 .category-chips-wrapper {
   scrollbar-width: thin;
-  scrollbar-color: rgba(var(--v-theme-on-surface), 0.16) transparent;
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.2) transparent;
   user-select: none;
+  -webkit-user-select: none;
   cursor: grab;
+  scroll-behavior: auto;
 }
 .category-chips-wrapper.is-grabbing {
-  cursor: grabbing;
+  cursor: grabbing !important;
 }
 .category-chips-wrapper::-webkit-scrollbar {
-  height: 3px;
+  height: 4px;
 }
 .category-chips-wrapper::-webkit-scrollbar-track {
   background: transparent;
 }
 .category-chips-wrapper::-webkit-scrollbar-thumb {
-  background: rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 3px;
+  background: rgba(var(--v-theme-on-surface), 0.2);
+  border-radius: 4px;
 }
 .category-chips-wrapper:hover::-webkit-scrollbar-thumb {
-  background: rgba(var(--v-theme-on-surface), 0.32);
+  background: rgba(var(--v-theme-primary), 0.4);
 }
 .category-scroll-btn {
-  width: 20px !important;
-  height: 20px !important;
-  min-width: 20px !important;
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
   padding: 0 !important;
+  border-radius: 50% !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+  z-index: 2;
 }
 
 .channel-badge {

@@ -10,6 +10,7 @@
     "migrate": "node migrate.js",
     "migrate:fresh": "node migrate.js --fresh --seed",
     "seed": "node migrate.js --seed",
+    "seed:all": "node seed-all-fresh.js",
     "seed:chat": "node migrate.js --fresh --seed --only=conversations,messages",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
@@ -26,7 +27,8 @@
     "express": "^5.3.0",
     "mongodb": "^7.8.0",
     "multer": "^2.5.0",
-    "socket.io": "^4.8.4"
+    "socket.io": "^4.8.4",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

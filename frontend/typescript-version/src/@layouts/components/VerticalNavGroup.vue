@@ -15,6 +15,10 @@ watchEffect(() => {
     isOpen.value = true
   } else if (props.item.title === 'Dashboards' && (route.path.includes('/dashboard') || route.path === '/')) {
     isOpen.value = true
+  } else if (props.item.title === 'Quản lý Bảo hành' && route.path.includes('/assets')) {
+    isOpen.value = true
+  } else if (props.item.title === 'Người Dùng' && route.path.includes('/apps/user')) {
+    isOpen.value = true
   }
 })
 </script>
@@ -34,6 +38,7 @@ watchEffect(() => {
       />
       <span class="nav-item-title">{{ item.title }}</span>
       <span
+        v-if="item.badgeContent"
         class="nav-item-badge"
         :class="item.badgeClass"
       >

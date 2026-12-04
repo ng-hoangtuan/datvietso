@@ -3,7 +3,7 @@ const { getClient } = require('../db/mongo');
 const { assetService, AssetError, toId } = require('../services/assets');
 const { poolLicenseService } = require('../services/poolLicense');
 const { decrypt, maskKey, isConfigured } = require('../services/assetCrypto');
-const { blockInDemo, isDemoMode } = require('../middleware/auth');
+const { blockInDemo, isDemoMode, userIdFromRequest } = require('../middleware/auth');
 
 /**
  * Kho tài sản: thiết bị vật lý, tài sản số và Kho Key / License (Pool Key).
@@ -17,6 +17,14 @@ module.exports = function (db, io) {
     const poolSvc = poolLicenseService(db, io);
     const users = db.collection('users');
     const crmCustomers = db.collection('crmCustomers');
+    const hardwareAssets = db.collection('hardwareAssets');
+
+    function canModifyHardware(item, actor) {
+        if (['SUPER_ADMIN', 'ADMIN'].includes(actor?.role)) return true;
+        if (!item?.createdAt) return true;
+        const diffMs = Date.now() - new Date(item.createdAt).getTime();
+        return diffMs <= 3 * 24 * 60 * 60 * 1000;
+    }
 
     /** Bọc handler async: lỗi nghiệp vụ ra đúng status, lỗi lạ thì 500 + log. */
     const handle = (fn) => async (req, res) => {
@@ -46,14 +54,27 @@ module.exports = function (db, io) {
      * Xem Docs/danh-gia-dac-ta-tai-san-so.md mục 2.1.
      */
     async function requireActor(req, roles = null) {
-        const actorId = toId(req.body?.actorId || req.query?.actorId || req.headers?.['x-user-id'] || req.user?._id || req.user?.id);
-        if (!actorId) throw new AssetError('Thiếu actorId — không xác định được người thao tác', 401);
+        const tokenUserId = userIdFromRequest(req);
+        const actorId = toId(tokenUserId || req.body?.actorId || req.query?.actorId || req.headers?.['x-user-id'] || req.user?._id || req.user?.id);
+        const actorEmail = String(req.headers?.['x-user-email'] || '').trim();
 
-        const u = await users.findOne(
-            { _id: actorId },
-            { projection: { fullName: 1, role: 1, status: 1, email: 1, userType: 1, tags: 1 } }
-        );
-        if (!u) throw new AssetError('Người thao tác không tồn tại', 401);
+        let u = null;
+        if (actorId) {
+            u = await users.findOne(
+                { _id: actorId },
+                { projection: { fullName: 1, role: 1, status: 1, email: 1, userType: 1, tags: 1 } },
+            );
+        }
+        // Fallback theo email nếu DB vừa được nạp lại (ObjectId mới) mà trình duyệt vẫn giữ session cũ
+        if (!u && actorEmail) {
+            u = await users.findOne(
+                { email: new RegExp(`^${actorEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+                { projection: { fullName: 1, role: 1, status: 1, email: 1, userType: 1, tags: 1 } },
+            );
+        }
+        if (!u) {
+            throw new AssetError('Phiên đăng nhập đã hết hạn hoặc tài khoản không tồn tại, vui lòng đăng xuất và đăng nhập lại', 401);
+        }
         if (u.status !== 'ACTIVE') throw new AssetError('Tài khoản đang bị khóa', 403);
 
         if (roles && !roles.includes(u.role)) {
@@ -892,6 +913,401 @@ module.exports = function (db, io) {
             phone: c.phone,
             assignedTo: c.assignedTo ? String(c.assignedTo) : null,
         })));
+    }));
+
+    // =======================================================================
+    // QUẢN LÝ BẢO HÀNH PHẦN CỨNG (Hardware Warranty Management)
+    // Theo yêu cầu Docs/20261130.md:
+    // - Tất cả tài khoản đều có thể vào xem.
+    // - Thêm / Sửa / Xóa thủ công, hỗ trợ Import và Export Excel.
+    // - Giới hạn 3 ngày: Chỉ cho phép Sửa/Xóa trong 3 ngày kể từ lúc tạo.
+    // - Thuộc tính: STT, Tên, MãSP, Số lượng, Thời gian bảo hành (tháng),
+    //   Thời gian bắt đầu, Thời gian kết thúc (tự tính), Ghi chú (nhà cung cấp).
+    // =======================================================================
+
+    // 15. GET /api/assets/hardware — Danh sách bảo hành phần cứng (mọi user active xem được)
+    router.get('/hardware', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { q, status } = req.query;
+        const filter = {};
+        if (q && String(q).trim()) {
+            const rx = new RegExp(escapeRx(q), 'i');
+            filter.$or = [
+                { name: rx },
+                { productCode: rx },
+                { supplier: rx },
+                { note: rx },
+            ];
+        }
+
+        const list = await hardwareAssets.find(filter).sort({ createdAt: -1 }).toArray();
+        const now = new Date();
+
+        const mapped = list.map((item, idx) => {
+            const end = item.endDate ? new Date(item.endDate) : null;
+            const diffDays = end ? Math.ceil((end - now) / (1000 * 60 * 60 * 24)) : null;
+            let itemStatus = 'active';
+            if (diffDays !== null) {
+                if (diffDays < 0) itemStatus = 'expired';
+                else if (diffDays <= 30) itemStatus = 'expiring';
+            }
+
+            const canMod = canModifyHardware(item, actor);
+
+            return {
+                id: String(item._id),
+                _id: String(item._id),
+                index: idx + 1,
+                name: item.name,
+                productCode: item.productCode || '',
+                quantity: item.quantity || 1,
+                warrantyPeriodMonths: item.warrantyPeriodMonths || 0,
+                startDate: item.startDate,
+                endDate: item.endDate,
+                supplier: item.supplier || '',
+                note: item.note || '',
+                createdBy: item.createdBy ? String(item.createdBy) : null,
+                createdByName: item.createdByName || '',
+                createdAt: item.createdAt,
+                daysRemaining: diffDays,
+                status: itemStatus,
+                canEdit: canMod,
+                canDelete: canMod,
+            };
+        });
+
+        const filtered = status && status !== 'all'
+            ? mapped.filter((item) => item.status === status)
+            : mapped;
+
+        res.json(filtered);
+    }));
+
+    // 16. POST /api/assets/hardware — Thêm bản ghi bảo hành phần cứng mới
+    router.post('/hardware', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { name, productCode, quantity, warrantyPeriodMonths, startDate, supplier, note } = req.body;
+        if (!name || !name.trim()) throw new AssetError('Tên phần cứng / thiết bị là bắt buộc', 400);
+        if (!startDate) throw new AssetError('Thời gian bắt đầu bảo hành là bắt buộc', 400);
+
+        const months = parseInt(warrantyPeriodMonths, 10) || 0;
+        const sDate = new Date(startDate);
+        if (isNaN(sDate.getTime())) throw new AssetError('Ngày bắt đầu không hợp lệ', 400);
+
+        // Tự động tính ngày kết thúc = ngày bắt đầu + số tháng bảo hành
+        const eDate = new Date(sDate);
+        eDate.setMonth(eDate.getMonth() + months);
+
+        const doc = {
+            name: name.trim(),
+            productCode: (productCode || '').trim(),
+            quantity: Math.max(1, parseInt(quantity, 10) || 1),
+            warrantyPeriodMonths: months,
+            startDate: sDate,
+            endDate: eDate,
+            supplier: (supplier || '').trim(),
+            note: (note || '').trim(),
+            createdBy: actor.id,
+            createdByName: actor.name,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        };
+
+        const result = await hardwareAssets.insertOne(doc);
+        res.status(201).json({ id: String(result.insertedId), ...doc });
+    }));
+
+    // 17. PUT /api/assets/hardware/:id — Sửa bản ghi (chỉ trong vòng 3 ngày kể từ lúc tạo, hoặc Admin)
+    router.put('/hardware/:id', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const docId = toId(req.params.id);
+        const existing = await hardwareAssets.findOne({ _id: docId });
+        if (!existing) throw new AssetError('Bản ghi phần cứng không tồn tại', 404);
+
+        if (!canModifyHardware(existing, actor)) {
+            throw new AssetError('Đã quá 3 ngày kể từ khi tạo. Bản ghi đã bị khóa không thể sửa!', 403);
+        }
+
+        const { name, productCode, quantity, warrantyPeriodMonths, startDate, supplier, note } = req.body;
+        if (!name || !name.trim()) throw new AssetError('Tên phần cứng / thiết bị là bắt buộc', 400);
+
+        const months = warrantyPeriodMonths !== undefined ? (parseInt(warrantyPeriodMonths, 10) || 0) : (existing.warrantyPeriodMonths || 0);
+        const sDate = startDate ? new Date(startDate) : (existing.startDate ? new Date(existing.startDate) : new Date());
+        const eDate = new Date(sDate);
+        eDate.setMonth(eDate.getMonth() + months);
+
+        const update = {
+            name: name.trim(),
+            productCode: productCode !== undefined ? String(productCode).trim() : (existing.productCode || ''),
+            quantity: Math.max(1, parseInt(quantity, 10) || 1),
+            warrantyPeriodMonths: months,
+            startDate: sDate,
+            endDate: eDate,
+            supplier: supplier !== undefined ? String(supplier).trim() : (existing.supplier || ''),
+            note: note !== undefined ? String(note).trim() : (existing.note || ''),
+            updatedAt: new Date(),
+        };
+
+        await hardwareAssets.updateOne({ _id: docId }, { $set: update });
+        res.json({ id: String(docId), ...update });
+    }));
+
+    // 18. DELETE /api/assets/hardware/:id — Xóa bản ghi (chỉ trong vòng 3 ngày kể từ lúc tạo, hoặc Admin)
+    router.delete('/hardware/:id', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const docId = toId(req.params.id);
+        const existing = await hardwareAssets.findOne({ _id: docId });
+        if (!existing) throw new AssetError('Bản ghi phần cứng không tồn tại', 404);
+
+        if (!canModifyHardware(existing, actor)) {
+            throw new AssetError('Đã quá 3 ngày kể từ khi tạo. Bản ghi đã bị khóa không thể xóa!', 403);
+        }
+
+        await hardwareAssets.deleteOne({ _id: docId });
+        res.json({ success: true, message: 'Đã xóa bản ghi bảo hành phần cứng thành công' });
+    }));
+
+    // 19. POST /api/assets/hardware/import — Import danh sách bản ghi phần cứng từ Excel (hoặc JSON)
+    router.post('/hardware/import', handle(async (req, res) => {
+        const actor = await requireActor(req);
+        const { items } = req.body;
+        if (!Array.isArray(items) || items.length === 0) {
+            throw new AssetError('Danh sách dữ liệu import trống hoặc không hợp lệ', 400);
+        }
+
+        const now = new Date();
+        const toInsert = [];
+
+        for (const row of items) {
+            const name = (row.name || row['Tên'] || row['Tên phần cứng'] || '').trim();
+            if (!name) continue;
+
+            const productCode = (row.productCode || row['MãSP'] || row['Mã sản phẩm'] || '').trim();
+            const quantity = Math.max(1, parseInt(row.quantity || row['Số lượng'] || 1, 10) || 1);
+            const months = parseInt(row.warrantyPeriodMonths || row['Thời gian bảo hành (tháng)'] || row['Thời gian bảo hành'] || 0, 10) || 0;
+
+            let sDate = row.startDate || row['Thời gian bắt đầu'] || row['Ngày bắt đầu'];
+            sDate = sDate ? new Date(sDate) : new Date();
+            if (isNaN(sDate.getTime())) sDate = new Date();
+
+            const eDate = new Date(sDate);
+            eDate.setMonth(eDate.getMonth() + months);
+
+            const supplier = (row.supplier || row['Ghi chú'] || row['Nhà cung cấp'] || row['Ghi chú (tên nhà cung cấp)'] || '').trim();
+            const note = (row.note || '').trim();
+
+            toInsert.push({
+                name,
+                productCode,
+                quantity,
+                warrantyPeriodMonths: months,
+                startDate: sDate,
+                endDate: eDate,
+                supplier,
+                note,
+                createdBy: actor.id,
+                createdByName: actor.name,
+                createdAt: now,
+                updatedAt: now,
+            });
+        }
+
+        if (toInsert.length === 0) {
+            throw new AssetError('Không tìm thấy dòng dữ liệu hợp lệ để nhập', 400);
+        }
+
+        const result = await hardwareAssets.insertMany(toInsert);
+        res.json({
+            success: true,
+            importedCount: result.insertedCount,
+            message: `Đã nhập thành công ${result.insertedCount} bản ghi bảo hành phần cứng`,
+        });
+    }));
+
+    // 20. GET /api/assets/hardware/export — Xuất file Excel danh sách phần cứng
+    router.get('/hardware/export', handle(async (req, res) => {
+        await requireActor(req);
+        const XLSX = require('xlsx');
+        const list = await hardwareAssets.find().sort({ createdAt: -1 }).toArray();
+
+        const rows = list.map((item, idx) => {
+            const end = item.endDate ? new Date(item.endDate) : null;
+            const now = new Date();
+            const diffDays = end ? Math.ceil((end - now) / (1000 * 60 * 60 * 24)) : null;
+            let statusText = 'Còn hạn';
+            if (diffDays !== null) {
+                if (diffDays < 0) statusText = 'Đã hết hạn';
+                else if (diffDays <= 30) statusText = `Sắp hết hạn (${diffDays} ngày)`;
+            }
+
+            const formatDate = (d) => {
+                if (!d) return '';
+                const dt = new Date(d);
+                return isNaN(dt.getTime()) ? '' : dt.toISOString().split('T')[0];
+            };
+
+            return {
+                'STT': idx + 1,
+                'Tên phần cứng': item.name || '',
+                'MãSP': item.productCode || '',
+                'Số lượng': item.quantity || 1,
+                'Thời gian bảo hành (tháng)': item.warrantyPeriodMonths || 0,
+                'Thời gian bắt đầu': formatDate(item.startDate),
+                'Thời gian kết thúc': formatDate(item.endDate),
+                'Ghi chú (nhà cung cấp)': item.supplier || item.note || '',
+                'Trạng thái': statusText,
+            };
+        });
+
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [{
+            'STT': 1,
+            'Tên phần cứng': 'Mẫu: Máy chủ Dell PowerEdge R740',
+            'MãSP': 'DELL-R740-01',
+            'Số lượng': 1,
+            'Thời gian bảo hành (tháng)': 36,
+            'Thời gian bắt đầu': '2024-01-01',
+            'Thời gian kết thúc': '2027-01-01',
+            'Ghi chú (nhà cung cấp)': 'Dell Vietnam / FPT Synnex',
+            'Trạng thái': 'Còn hạn',
+        }]);
+
+        ws['!cols'] = [
+            { wch: 6 },
+            { wch: 32 },
+            { wch: 18 },
+            { wch: 10 },
+            { wch: 26 },
+            { wch: 18 },
+            { wch: 18 },
+            { wch: 30 },
+            { wch: 20 },
+        ];
+
+        XLSX.utils.book_append_sheet(wb, ws, 'BaoHanhPhanCung');
+        const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+        res.setHeader('Content-Disposition', 'attachment; filename="Danh_sach_bao_hanh_phan_cung.xlsx"');
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.send(buf);
+    }));
+
+    // 21. GET /api/assets/hardware/alerts — Cảnh báo sắp hết hạn hoặc đã hết hạn
+    router.get('/hardware/alerts', handle(async (req, res) => {
+        await requireActor(req);
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const horizon = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+        const alerts = await hardwareAssets.find({
+            endDate: { $lte: horizon },
+        }).sort({ endDate: 1 }).toArray();
+
+        const mapped = alerts.map((item) => {
+            const end = new Date(item.endDate);
+            const diffDays = Math.ceil((end - today) / (1000 * 60 * 60 * 24));
+            return {
+                id: String(item._id),
+                name: item.name,
+                productCode: item.productCode || '',
+                quantity: item.quantity || 1,
+                supplier: item.supplier || '',
+                endDate: item.endDate,
+                diffDays,
+                isExpired: diffDays < 0,
+                isExpiring: diffDays >= 0 && diffDays <= 30,
+            };
+        });
+
+        res.json({
+            totalAlerts: mapped.length,
+            expiringCount: mapped.filter((a) => a.isExpiring).length,
+            expiredCount: mapped.filter((a) => a.isExpired).length,
+            alerts: mapped,
+        });
+    }));
+
+    // 22. GET /api/assets/warranty/summary — Tổng hợp thông báo bảo hành (Phần cứng + Phần mềm) cho Header & Sidebar
+    router.get('/warranty/summary', handle(async (req, res) => {
+        await requireActor(req);
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const horizon = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+        const digitalAssets = db.collection('digitalAssets');
+        const licenseRequests = db.collection('licenseRequests');
+
+        const [hwDocs, swDocs, pendingReqs] = await Promise.all([
+            hardwareAssets.find({ endDate: { $lte: horizon } }).sort({ endDate: 1 }).toArray(),
+            digitalAssets.find({
+                expiryDate: { $ne: null, $lte: horizon },
+                status: { $nin: ['archived'] },
+            }).sort({ expiryDate: 1 }).toArray(),
+            licenseRequests.find({
+                status: { $in: ['PENDING_ASSIGNMENT', 'ASSIGNED_MEMBER', 'KEY_ALLOCATED'] },
+            }).sort({ createdAt: -1 }).limit(10).toArray(),
+        ]);
+
+        const hardwareAlerts = hwDocs.map((item) => {
+            const end = new Date(item.endDate);
+            const diffDays = Math.ceil((end - today) / (1000 * 60 * 60 * 24));
+            return {
+                id: String(item._id),
+                category: 'hardware',
+                title: item.name,
+                code: item.productCode || '',
+                supplier: item.supplier || '',
+                endDate: item.endDate,
+                diffDays,
+                isExpired: diffDays < 0,
+                severity: diffDays < 0 ? 'error' : 'warning',
+                subtitle: diffDays < 0
+                    ? `Đã quá hạn bảo hành ${Math.abs(diffDays)} ngày`
+                    : `Còn ${diffDays} ngày hết hạn bảo hành`,
+                to: '/assets/hardware',
+            };
+        });
+
+        const softwareAlerts = [
+            ...swDocs.map((d) => {
+                const end = new Date(d.expiryDate);
+                const diffDays = Math.ceil((end - today) / (1000 * 60 * 60 * 24));
+                return {
+                    id: `sw-${String(d._id)}`,
+                    category: 'software',
+                    title: d.name,
+                    code: d.provider || '',
+                    endDate: d.expiryDate,
+                    diffDays,
+                    isExpired: diffDays < 0,
+                    severity: diffDays <= 7 ? 'error' : 'warning',
+                    subtitle: diffDays < 0
+                        ? `Bản quyền đã quá hạn ${Math.abs(diffDays)} ngày`
+                        : `Bản quyền sắp hết hạn (còn ${diffDays} ngày)`,
+                    to: '/assets/software',
+                };
+            }),
+            ...pendingReqs.map((r) => ({
+                id: `req-${String(r._id)}`,
+                category: 'software',
+                title: r.licenseName || r.productName || 'Yêu cầu cấp phát License',
+                code: r.code || r.requestCode || '',
+                endDate: r.createdAt,
+                diffDays: 0,
+                isExpired: false,
+                severity: 'info',
+                subtitle: `Yêu cầu đang chờ xử lý (${r.customerName || 'Nội bộ'})`,
+                to: '/assets/software',
+            })),
+        ];
+
+        res.json({
+            hardwareCount: hardwareAlerts.length,
+            softwareCount: softwareAlerts.length,
+            totalWarrantyCount: hardwareAlerts.length + softwareAlerts.length,
+            hardwareAlerts,
+            softwareAlerts,
+        });
     }));
 
     // Cảnh báo một lần lúc gắn router, nếu chưa cấu hình khoá mã hoá

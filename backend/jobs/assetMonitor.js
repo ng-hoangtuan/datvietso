@@ -40,6 +40,7 @@ async function runAssetMonitor(db, io = null, opts = {}) {
     const log = verbose ? (...a) => console.log('[assetMonitor]', ...a) : () => {};
 
     const digitalAssets = db.collection('digitalAssets');
+    const hardwareAssets = db.collection('hardwareAssets');
     const assignments = db.collection('assetAssignments');
     const auditLogs = db.collection('assetAuditLogs');
 
@@ -149,12 +150,40 @@ async function runAssetMonitor(db, io = null, opts = {}) {
         }
     }
 
+    // --- 4. Quét bảo hành phần cứng sắp hết hạn (trong 30 ngày) -----------
+    const horizonHardware = new Date(today.getTime() + 30 * DAY_MS);
+    const expiringHardwareDocs = await hardwareAssets.find({
+        endDate: { $gte: today, $lte: horizonHardware },
+    }).toArray();
+
+    const expiringHardware = expiringHardwareDocs.map((h) => {
+        const days = Math.ceil((new Date(h.endDate) - today) / DAY_MS);
+        return {
+            id: String(h._id),
+            name: h.name,
+            productCode: h.productCode,
+            supplier: h.supplier,
+            endDate: h.endDate,
+            daysLeft: days,
+        };
+    });
+
+    if (io && expiringHardware.length > 0) {
+        // Gửi thông báo đến toàn hệ thống / các tài khoản quản lý
+        io.emit('warranty_hardware_alert', {
+            title: `Có ${expiringHardware.length} thiết bị phần cứng sắp hết hạn bảo hành`,
+            items: expiringHardware,
+            severity: expiringHardware.some((h) => h.daysLeft <= 7) ? 'error' : 'warning',
+            createdAt: now,
+        });
+    }
+
     log(
         `sắp hết hạn: ${expiring.length} · chuyển expired: ${expiredCount} · `
-        + `nhắc kích hoạt: ${pendingReminders.length}`,
+        + `nhắc kích hoạt: ${pendingReminders.length} · phần cứng sắp hết hạn BH: ${expiringHardware.length}`,
     );
 
-    return { expiring, expired: expiredCount, pendingReminders, ranAt: now };
+    return { expiring, expired: expiredCount, pendingReminders, expiringHardware, ranAt: now };
 }
 
 /**

@@ -45,7 +45,7 @@ module.exports = function calendarRoutes(db, io) {
   const DEFAULT_CATEGORIES = [
     { name: 'Cuộc Họp Nội Bộ', color: '#7367F0', description: 'Họp giao ban, retrospective, sprint planning' },
     { name: 'Triển khai Bản quyền', color: '#00CFE8', description: 'Bàn giao key, kích hoạt license, hỗ trợ kỹ thuật khách hàng' },
-    { name: 'Khách hàng & CRM', color: '#28C76F', description: 'Demo giải pháp, thương thảo hợp đồng, chăm sóc đối tác' },
+    { name: 'Gặp gỡ Đối tác', color: '#28C76F', description: 'Demo giải pháp, thương thảo hợp đồng, chăm sóc đối tác' },
     { name: 'Hạn chót & Dự án', color: '#EA5455', description: 'Các mốc release, hạn gia hạn license, deadline trọng điểm' },
     { name: 'Sự Kiện & Đào tạo', color: '#FF9F43', description: 'Workshop, teambuilding, đào tạo nhân viên mới, ngày lễ' },
   ];

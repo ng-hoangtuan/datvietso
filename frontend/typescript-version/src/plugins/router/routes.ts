@@ -34,14 +34,10 @@ export const routes = [
       // },
       {
         path: 'crm',
-        component: () => import('@/pages/crm.vue'),
+        redirect: '/crm/deals',
       },
       {
         path: 'crm/leads',
-        component: () => import('@/pages/crm.vue'),
-      },
-      {
-        path: 'crm/customers',
         component: () => import('@/pages/crm.vue'),
       },
       {
@@ -49,11 +45,19 @@ export const routes = [
         component: () => import('@/pages/crm.vue'),
       },
       {
-        path: 'crm/kanban',
+        path: 'crm/accounts',
         component: () => import('@/pages/crm.vue'),
       },
       {
-        path: 'crm/activities',
+        path: 'crm/products',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/reports',
+        component: () => import('@/pages/crm.vue'),
+      },
+      {
+        path: 'crm/settings',
         component: () => import('@/pages/crm.vue'),
       },
       {
@@ -61,15 +65,19 @@ export const routes = [
         component: () => import('@/pages/chat.vue'),
       },
       {
-        path: 'kanban',
-        component: () => import('@/pages/kanban.vue'),
-      },
-      {
         path: 'calendar',
         component: () => import('@/pages/calendar.vue'),
       },
       {
         path: 'assets',
+        redirect: '/assets/software',
+      },
+      {
+        path: 'assets/software',
+        component: () => import('@/pages/assets.vue'),
+      },
+      {
+        path: 'assets/hardware',
         component: () => import('@/pages/assets.vue'),
       },
       {
@@ -83,6 +91,14 @@ export const routes = [
       {
         path: 'apps/user/list',
         component: () => import('@/pages/apps/user/list/index.vue'),
+      },
+      {
+        path: 'apps/user/view',
+        component: () => import('@/pages/apps/user/view/[id].vue'),
+      },
+      {
+        path: 'apps/user/view/:id',
+        component: () => import('@/pages/apps/user/view/[id].vue'),
       },
     ],
   },
