@@ -10,9 +10,10 @@ node_modules/
 dist/
 .vite/
 
-# File người dùng upload
+# File người dùng upload & bản sao lưu database
 backend/uploads/*
 !backend/uploads/.gitkeep
+backups/
 
 # Log
 *.log

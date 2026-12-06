@@ -191,8 +191,9 @@ export const useAuthStore = defineStore('auth', () => {
     return data
   }
 
-  // Đăng xuất
+  // Đăng xuất (xóa cả localStorage/sessionStorage lẫn cookie HttpOnly ở backend)
   const logout = () => {
+    fetch(`${API_AUTH}/logout`, { method: 'POST', credentials: 'include' }).catch(() => {})
     token.value = null
     user.value = null
     localStorage.removeItem('dvs_token')

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useCrmStore } from '@/stores/useCrmStore'
+import { appConfirm } from '@/composables/useAppDialog'
 import CrmDealDetailModal from './CrmDealDetailModal.vue'
 import CrmAccountOrgChart from './CrmAccountOrgChart.vue'
 
@@ -46,7 +47,11 @@ const roleMeta: Record<string, { label: string; color: string }> = {
   INFLUENCER: { label: 'Người có ảnh hưởng / Nội bộ', color: '#6366F1' },
 }
 
+let accSearchTimer: ReturnType<typeof setTimeout> | null = null
+let accReqSeq = 0
+
 const fetchAll = async () => {
+  const seq = ++accReqSeq
   isLoading.value = true
   try {
     const q = search.value.trim() ? `?search=${encodeURIComponent(search.value.trim())}` : ''
@@ -54,13 +59,19 @@ const fetchAll = async () => {
       crm.apiGet(`/accounts${q}`),
       crm.apiGet(`/contacts${q}`),
     ])
+    if (seq !== accReqSeq) return
     accounts.value = accRes.accounts || []
     icpProfiles.value = accRes.icpProfiles || []
     contacts.value = ctRes || []
   }
   finally {
-    isLoading.value = false
+    if (seq === accReqSeq) isLoading.value = false
   }
+}
+
+const onSearchAccounts = () => {
+  if (accSearchTimer) clearTimeout(accSearchTimer)
+  accSearchTimer = setTimeout(() => { fetchAll() }, 300)
 }
 
 onMounted(() => {
@@ -109,7 +120,15 @@ const createContact = async () => {
 }
 
 const deleteContact = async (c: any) => {
-  if (!confirm(`Xóa liên hệ "${c.fullName}"?`)) return
+  const ok = await appConfirm({
+    title: 'Xóa đầu mối liên hệ',
+    message: `Bạn có chắc chắn muốn xóa liên hệ "${c.fullName}" khỏi hệ thống?`,
+    confirmText: 'Xóa liên hệ',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-delete-bin-line',
+  })
+  if (!ok) return
   try {
     await crm.apiSend('DELETE', `/contacts/${c.id}`)
     notify('Đã xóa liên hệ')
@@ -147,7 +166,7 @@ const runEnrich = async () => {
           <VTab value="contacts" prepend-icon="ri-contacts-book-line">Đầu mối Liên hệ ({{ contacts.length }})</VTab>
         </VTabs>
         <div class="d-flex align-center gap-2">
-          <VTextField v-model="search" placeholder="Tìm công ty, liên hệ, SĐT..." prepend-inner-icon="ri-search-line" density="compact" variant="outlined" hide-details clearable style="min-width: 240px;" @update:model-value="fetchAll" />
+          <VTextField v-model="search" placeholder="Tìm công ty, liên hệ, SĐT..." prepend-inner-icon="ri-search-line" density="compact" variant="outlined" hide-details clearable style="min-width: 240px;" @update:model-value="onSearchAccounts" />
           <VBtn v-if="subTab === 'accounts'" color="primary" size="small" prepend-icon="ri-add-line" @click="isAccDialog = true">Thêm tổ chức</VBtn>
           <VBtn v-else color="primary" size="small" prepend-icon="ri-user-add-line" @click="contactForm.accountId = accounts[0]?.id || ''; isContactDialog = true">Thêm liên hệ</VBtn>
         </div>

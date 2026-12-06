@@ -1,21 +1,24 @@
 const express = require('express');
 const { ObjectId } = require('mongodb');
-const { blockInDemo } = require('../middleware/auth');
+const { blockInDemo, isDemoMode, userIdFromRequest } = require('../middleware/auth');
+const {
+    hashPassword,
+    verifyPassword,
+    isScryptHash,
+    signJwt,
+    setSessionCookie,
+    clearSessionCookie,
+} = require('../services/authCrypto');
 
 /**
- * Xác thực trên MongoDB.
+ * Xác thực trên MongoDB — JWT ký số HS256 + mật khẩu băm scrypt + Cookie HttpOnly.
  *
- * Bản MySQL phải JOIN 4 bảng (users -> employees -> departments -> positions)
- * cho mỗi lần đăng nhập. Sau khi gộp users+employees và denormalize snapshot
- * phòng ban / chức vụ, tất cả còn MỘT findOne.
- *
- * CẢNH BÁO BẢO MẬT — giữ nguyên hành vi của bản cũ, KHÔNG phải thiết kế đúng:
- *   1. Mật khẩu '123456' mở được MỌI tài khoản, bỏ qua hoàn toàn passwordHash.
- *   2. So mật khẩu dạng plaintext, không dùng bcrypt.compare.
- *   3. Token `dvs_token_<id>_<timestamp>` không có chữ ký; /me chỉ tách chuỗi
- *      lấy id nên sửa token là đăng nhập thành người khác.
- * Ba điểm này được giữ y nguyên vì frontend đang đăng nhập bằng mật khẩu mặc
- * định 123456 — sửa sẽ làm hỏng app. Xem MONGODB.md để biết cách khắc phục.
+ * Quy tắc mật khẩu:
+ *   - Tài khoản đã có hash `scrypt$` chỉ chấp nhận mật khẩu khớp hash thật (chống backdoor).
+ *   - Tài khoản dữ liệu mẫu chưa băm (`plaintext` hoặc legacy dummy hash) cho phép đăng nhập
+ *     lần đầu theo mật khẩu lưu trong DB hoặc ngày sinh `yyyymmdd` (và `123456` nếu không bật
+ *     `ALLOW_DEFAULT_PASSWORD=false` / `DEMO_MODE=true`), đồng thời TỰ ĐỘNG nâng cấp lên `scrypt$`
+ *     ngay sau khi đăng nhập thành công.
  */
 module.exports = function (db) {
     const router = express.Router();
@@ -90,29 +93,47 @@ module.exports = function (db) {
                 }
             }
 
-            const isDobPass = dobPassword && password === dobPassword;
-            const isDefaultPass = password === '123456' || isDobPass;
-            const isMatchHash = user.passwordHash === password
-                || user.passwordHash === '$2a$10$abcdefghijklmnopqrstuv'
-                || (dobPassword && user.passwordHash === dobPassword);
+            const alreadyHashed = isScryptHash(user.passwordHash);
+            const allowDevDefault = !isDemoMode() && String(process.env.ALLOW_DEFAULT_PASSWORD || 'true').toLowerCase() !== 'false';
+            const isDobPass = !!(dobPassword && password === dobPassword);
 
-            if (!isDefaultPass && !isMatchHash) {
+            const check = verifyPassword(password, user.passwordHash);
+            let authenticated = check.valid;
+            let shouldUpgradeHash = check.needsUpgrade;
+
+            // Chỉ cho phép mật khẩu khởi tạo (ngày sinh yyyymmdd / 123456 ở môi trường nội bộ)
+            // khi tài khoản CHƯA được băm scrypt — tuyệt đối không bỏ qua hash thật!
+            if (!authenticated && !alreadyHashed) {
+                if (isDobPass || (allowDevDefault && password === '123456')) {
+                    authenticated = true;
+                    shouldUpgradeHash = true;
+                }
+            }
+
+            if (!authenticated) {
                 return res.status(401).json({
-                    error: dobPassword
-                        ? 'Mật khẩu không chính xác! (Mật khẩu mặc định là ngày sinh YYYYMMDD hoặc 123456)'
-                        : 'Mật khẩu không chính xác! (Mật khẩu mặc định: 123456)',
+                    error: 'Email/Mã nhân sự hoặc mật khẩu không chính xác!',
                 });
             }
 
             // Cờ bắt buộc/khuyến nghị đổi mật khẩu lần đầu
-            const mustChangePassword = user.mustChangePassword === true || (user.mustChangePassword !== false && (isDefaultPass || !user.lastLoginAt));
+            const usedInitialPass = isDobPass || password === '123456';
+            const mustChangePassword = user.mustChangePassword === true
+                || (user.mustChangePassword !== false && (usedInitialPass || !user.lastLoginAt));
 
-            await users.updateOne(
-                { _id: user._id },
-                { $set: { lastLoginAt: new Date(), updatedAt: new Date() } },
-            );
+            const updateSet = { lastLoginAt: new Date(), updatedAt: new Date() };
+            if (shouldUpgradeHash) {
+                // Tự động nâng cấp mật khẩu plaintext / legacy lên scrypt$ ngay khi đăng nhập
+                updateSet.passwordHash = hashPassword(password);
+            }
+            await users.updateOne({ _id: user._id }, { $set: updateSet });
 
-            const token = `dvs_token_${user._id.toString()}_${Date.now()}`;
+            const token = signJwt({
+                sub: user._id.toString(),
+                role: user.role,
+                email: user.email || '',
+            });
+            setSessionCookie(res, req, token);
 
             res.json({
                 success: true,
@@ -130,24 +151,17 @@ module.exports = function (db) {
         }
     });
 
-    // 2. GET /api/auth/me - Lấy thông tin tài khoản hiện tại
+    // 2. GET /api/auth/me - Lấy thông tin tài khoản hiện tại (JWT đã ký hoặc Cookie HttpOnly)
     router.get('/me', async (req, res) => {
         try {
-            const authHeader = req.headers.authorization;
-            if (!authHeader) return res.status(401).json({ error: 'Chưa đăng nhập' });
-
-            // Token dạng dvs_token_<objectId>_<timestamp>. ObjectId không chứa '_'
-            // nên tách theo '_' vẫn đúng như bản cũ.
-            const token = authHeader.replace('Bearer ', '');
-            const parts = token.split('_');
-            const userId = parts[2];
-
-            if (!userId || !ObjectId.isValid(userId)) {
-                return res.status(401).json({ error: 'Token không hợp lệ' });
+            const userId = userIdFromRequest(req);
+            if (!userId) {
+                return res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn' });
             }
 
             const u = await users.findOne({ _id: new ObjectId(userId) });
             if (!u) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
+            if (u.status !== 'ACTIVE') return res.status(403).json({ error: 'Tài khoản đang bị khóa' });
 
             res.json({
                 id: u._id.toString(),
@@ -195,17 +209,12 @@ module.exports = function (db) {
         }
     });
 
-    // 4. POST /api/auth/change-password — Đổi mật khẩu tài khoản
+    // 4. POST /api/auth/change-password — Đổi mật khẩu tài khoản (lưu băm scrypt$)
     router.post('/change-password', async (req, res) => {
         try {
-            const authHeader = req.headers.authorization;
-            if (!authHeader) return res.status(401).json({ error: 'Chưa đăng nhập' });
-
-            const token = authHeader.replace('Bearer ', '');
-            const parts = token.split('_');
-            const userId = parts[2];
-            if (!userId || !ObjectId.isValid(userId)) {
-                return res.status(401).json({ error: 'Token không hợp lệ' });
+            const userId = userIdFromRequest(req);
+            if (!userId) {
+                return res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn' });
             }
 
             const { newPassword } = req.body;
@@ -220,7 +229,7 @@ module.exports = function (db) {
                 { _id: user._id },
                 {
                     $set: {
-                        passwordHash: newPassword.trim(),
+                        passwordHash: hashPassword(newPassword.trim()),
                         mustChangePassword: false,
                         updatedAt: new Date(),
                     },
@@ -232,6 +241,12 @@ module.exports = function (db) {
             console.error('Change password error:', err);
             res.status(500).json({ error: 'Lỗi đổi mật khẩu: ' + err.message });
         }
+    });
+
+    // 5. POST /api/auth/logout — Xóa cookie phiên HttpOnly
+    router.post('/logout', (req, res) => {
+        clearSessionCookie(res, req);
+        res.json({ success: true, message: 'Đã đăng xuất an toàn' });
     });
 
     return router;

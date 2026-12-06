@@ -851,6 +851,8 @@ const COLLECTIONS = [
       { keys: { status: 1 }, options: { name: 'ix_customers_status' } },
       { keys: { assignedTo: 1 }, options: { name: 'ix_customers_assigned' } },
       { keys: { customerTier: 1 }, options: { name: 'ix_customers_tier' } },
+      { keys: { companyName: 1 }, options: { name: 'ix_account_company' } },
+      { keys: { tier: 1, customerType: 1 }, options: { name: 'ix_account_tier' } },
     ],
   },
 
@@ -887,6 +889,8 @@ const COLLECTIONS = [
       { keys: { assignedTo: 1 }, options: { name: 'ix_leads_assigned' } },
       { keys: { email: 1 }, options: { name: 'ix_leads_email' } },
       { keys: { phone: 1 }, options: { name: 'ix_leads_phone' } },
+      { keys: { deletedAt: 1, status: 1, assignedTo: 1 }, options: { name: 'ix_lead_status_assignee' } },
+      { keys: { assignedTo: 1, updatedAt: -1 }, options: { name: 'ix_lead_assignee_updated' } },
     ],
   },
 
@@ -921,6 +925,11 @@ const COLLECTIONS = [
       { keys: { customerId: 1 }, options: { name: 'ix_deals_customer' } },
       { keys: { assignedTo: 1 }, options: { name: 'ix_deals_assigned' } },
       { keys: { expectedCloseDate: 1 }, options: { name: 'ix_deals_expected_close' } },
+      { keys: { deletedAt: 1, status: 1, updatedAt: -1 }, options: { name: 'ix_deal_status_updated' } },
+      { keys: { deletedAt: 1, pipelineId: 1, stageCode: 1 }, options: { name: 'ix_deal_pipeline_stage' } },
+      { keys: { ownerId: 1, deletedAt: 1 }, options: { name: 'ix_deal_owner' } },
+      { keys: { 'collaborators.userId': 1 }, options: { name: 'ix_deal_collaborator' } },
+      { keys: { accountId: 1 }, options: { name: 'ix_deal_account' } },
     ],
   },
 
@@ -953,6 +962,7 @@ const COLLECTIONS = [
       { keys: { leadId: 1, createdAt: -1 }, options: { name: 'ix_act_lead' } },
       { keys: { activityType: 1 }, options: { name: 'ix_act_type' } },
       { keys: { status: 1, scheduledAt: 1 }, options: { name: 'ix_act_status_sched' } },
+      { keys: { assignedTo: 1, status: 1 }, options: { name: 'ix_crmact_assignee' } },
     ],
   },
 
@@ -1037,6 +1047,123 @@ const COLLECTIONS = [
       { keys: { dataScope: 1 }, options: { name: 'ix_user_permissions_scope' } },
     ],
   },
+
+  // -------------------------------------------------------------------------
+  // 10 collection mở rộng (CRM B2B & Bảo hành phần cứng) — không gắn validator
+  // cứng để giữ linh hoạt schema động của routes/crm.js và routes/assets.js,
+  // nhưng bắt buộc có đủ index ngay từ syncSchema() (setup -> seed:all -> start)
+  // thay vì phụ thuộc vào bước enrich.
+  // -------------------------------------------------------------------------
+
+  // 25. crmPipelines — Quy trình bán hàng 7 giai đoạn
+  {
+    name: 'crmPipelines',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { code: 1 }, options: { name: 'ux_pipeline_code', unique: true } },
+      { keys: { isDefault: -1 }, options: { name: 'ix_pipeline_default' } },
+    ],
+  },
+
+  // 26. crmContacts — Đầu mối liên hệ tách riêng gắn vai trò ra quyết định
+  {
+    name: 'crmContacts',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { accountId: 1 }, options: { name: 'ix_contact_account' } },
+      { keys: { decisionRole: 1 }, options: { name: 'ix_contact_role' } },
+      { keys: { fullName: 1 }, options: { name: 'ix_contact_name' } },
+    ],
+  },
+
+  // 27. crmLeadRules — Quy tắc phân bổ khách hàng tiềm năng tự động
+  {
+    name: 'crmLeadRules',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { isActive: 1, priority: 1, createdAt: 1 }, options: { name: 'ix_rule_active_priority' } },
+      { keys: { criteriaType: 1, criteriaValue: 1 }, options: { name: 'ix_rule_criteria' } },
+    ],
+  },
+
+  // 28. crmDealActivities — Điểm chạm, biên bản họp, Base Signal (đường nóng /crm/deals)
+  {
+    name: 'crmDealActivities',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { dealId: 1, occurredAt: -1 }, options: { name: 'ix_act_deal_time' } },
+      { keys: { activityType: 1 }, options: { name: 'ix_act_type' } },
+      { keys: { userId: 1, occurredAt: -1 }, options: { name: 'ix_act_user' } },
+      { keys: { accountId: 1, occurredAt: -1 }, options: { name: 'ix_act_account_time' } },
+    ],
+  },
+
+  // 29. crmDealComments — Thảo luận nội bộ trực tiếp trên thương vụ
+  {
+    name: 'crmDealComments',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { dealId: 1, createdAt: -1 }, options: { name: 'ix_cmt_deal_time' } },
+    ],
+  },
+
+  // 30. crmProducts — Danh mục sản phẩm B2B
+  {
+    name: 'crmProducts',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { code: 1 }, options: { name: 'ux_product_code', unique: true } },
+      { keys: { isActive: 1, category: 1 }, options: { name: 'ix_product_active_cat' } },
+    ],
+  },
+
+  // 31. crmProductTrainings — Tiến độ đào tạo sản phẩm cho đội Sales
+  {
+    name: 'crmProductTrainings',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { productId: 1, createdAt: -1 }, options: { name: 'ix_training_product' } },
+    ],
+  },
+
+  // 32. crmProductFeedbacks — Phản hồi khách hàng & hỗ trợ theo sản phẩm
+  {
+    name: 'crmProductFeedbacks',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { productId: 1, createdAt: -1 }, options: { name: 'ix_feedback_product' } },
+    ],
+  },
+
+  // 33. crmSavedReports — Lát cắt báo cáo kinh doanh đã lưu
+  {
+    name: 'crmSavedReports',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { createdBy: 1, createdAt: -1 }, options: { name: 'ix_report_owner' } },
+    ],
+  },
+
+  // 34. hardwareAssets — Bảo hành phần cứng (đường nóng poll cảnh báo 45s/user)
+  {
+    name: 'hardwareAssets',
+    replaces: [],
+    validator: null,
+    indexes: [
+      { keys: { endDate: 1 }, options: { name: 'ix_hw_warranty_end' } },
+      { keys: { productCode: 1 }, options: { name: 'ix_hw_product_code' } },
+      { keys: { createdAt: -1 }, options: { name: 'ix_hw_created' } },
+    ],
+  },
 ];
 
 const COLLECTION_NAMES = COLLECTIONS.map((c) => c.name);
@@ -1056,17 +1183,18 @@ const LEGACY_COLLECTIONS = ['assets', 'assetAllocations'];
 // ---------------------------------------------------------------------------
 
 /**
- * Tạo hoặc cập nhật 19 collection cùng validator và index. Chạy lại nhiều lần vô hại.
+ * Tạo hoặc cập nhật toàn bộ collection cùng validator và index. Chạy lại nhiều lần vô hại.
  *
  * @param {import('mongodb').Db} db
  * @param {object}  [opts]
- * @param {boolean} [opts.drop=false]   xóa sạch collection trước khi tạo lại
- * @param {boolean} [opts.verbose=true] in tiến trình
- * @param {string[]} [opts.only]        chỉ xử lý các collection này
+ * @param {boolean} [opts.drop=false]         xóa sạch collection trước khi tạo lại
+ * @param {boolean} [opts.verbose=true]       in tiến trình
+ * @param {string[]} [opts.only]              chỉ xử lý các collection này
+ * @param {boolean} [opts.indexesOnly=false]  chỉ đồng bộ index, không chạy collMod validator
  * @param {'strict'|'moderate'} [opts.validationLevel='strict']
  */
 async function syncSchema(db, opts = {}) {
-  const { drop = false, verbose = true, validationLevel = 'strict', only = null } = opts;
+  const { drop = false, verbose = true, validationLevel = 'strict', only = null, indexesOnly = false } = opts;
   const log = verbose ? (...a) => console.log(...a) : () => {};
 
   // `only` thu hẹp phạm vi — dùng khi chỉ muốn dựng lại vài collection (ví dụ
@@ -1086,7 +1214,7 @@ async function syncSchema(db, opts = {}) {
     (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name),
   );
 
-  if (drop) {
+  if (drop && !indexesOnly) {
     for (const name of targetNames) {
       if (existing.has(name)) {
         await db.collection(name).drop();
@@ -1098,7 +1226,7 @@ async function syncSchema(db, opts = {}) {
 
   // Mô hình tài sản cũ đã bị thay thế. Chỉ dọn khi --fresh và không giới hạn
   // --only; ngoài ra chỉ cảnh báo, không tự xóa dữ liệu của ai.
-  if (!wanted) {
+  if (!wanted && !indexesOnly) {
     for (const name of LEGACY_COLLECTIONS) {
       if (!existing.has(name)) continue;
 
@@ -1117,68 +1245,101 @@ async function syncSchema(db, opts = {}) {
 
   let createdCount = 0;
   let indexCount = 0;
+  let indexCreated = 0;
+  let indexSkipped = 0;
 
   for (const def of targets) {
-    if (existing.has(def.name)) {
+    if (!existing.has(def.name)) {
+      if (def.validator && !indexesOnly) {
+        await db.createCollection(def.name, {
+          validator: def.validator,
+          validationLevel,
+          validationAction: 'error',
+        });
+      } else {
+        await db.createCollection(def.name);
+      }
+      createdCount += 1;
+    } else if (def.validator && !indexesOnly) {
       await db.command({
         collMod: def.name,
         validator: def.validator,
         validationLevel,
         validationAction: 'error',
       });
-    } else {
-      await db.createCollection(def.name, {
-        validator: def.validator,
-        validationLevel,
-        validationAction: 'error',
-      });
-      createdCount += 1;
     }
 
     if (def.indexes && def.indexes.length > 0) {
       // Index đã tồn tại cùng TÊN nhưng khác định nghĩa thì phải xóa rồi tạo lại.
-      // MongoDB từ chối createIndexes trong trường hợp đó ("An existing index has
-      // the same name as the requested index") và cả lệnh migrate dừng giữa chừng.
-      //
-      // Chỉ gặp khi nâng cấp database ĐANG CÓ dữ liệu — `--fresh` xóa sạch nên
-      // không bao giờ lộ ra. Ví dụ thật: `ix_audit_action` từ {action:1} đổi
-      // thành {action:1, createdAt:-1} khi chuyển sang mô hình tài sản mới.
-      if (existing.has(def.name)) {
-        const current = await db.collection(def.name).indexes();
-        const byName = new Map(current.map((i) => [i.name, i]));
+      // Đồng thời tránh lỗi IndexOptionsConflict nếu DB cũ đã có index cùng KEY
+      // nhưng khác tên.
+      const current = await db.collection(def.name).indexes();
+      const byName = new Map(current.map((i) => [i.name, i]));
+      const byKey = new Map(current.map((i) => [JSON.stringify(i.key), i]));
+      const toCreate = [];
 
-        for (const want of def.indexes) {
-          const have = byName.get(want.options.name);
-          if (!have) continue;
+      for (const want of def.indexes) {
+        const wantKeyStr = JSON.stringify(want.keys);
+        const o = want.options || {};
+        const haveByName = byName.get(o.name);
 
-          const sameKey = JSON.stringify(have.key) === JSON.stringify(want.keys);
-          const o = want.options;
-          const sameUnique = !!have.unique === !!o.unique;
-          const samePartial = JSON.stringify(have.partialFilterExpression || null)
+        if (haveByName) {
+          const sameKey = JSON.stringify(haveByName.key) === wantKeyStr;
+          const sameUnique = !!haveByName.unique === !!o.unique;
+          const samePartial = JSON.stringify(haveByName.partialFilterExpression || null)
             === JSON.stringify(o.partialFilterExpression || null);
 
           if (!sameKey || !sameUnique || !samePartial) {
-            await db.collection(def.name).dropIndex(want.options.name);
-            log(`   đổi định nghĩa index ${def.name}.${want.options.name}, tạo lại`);
+            await db.collection(def.name).dropIndex(o.name);
+            log(`   đổi định nghĩa index ${def.name}.${o.name}, tạo lại`);
+            toCreate.push({ key: want.keys, ...o });
+          } else {
+            indexSkipped += 1;
           }
+          continue;
         }
+
+        const haveByKey = byKey.get(wantKeyStr);
+        if (haveByKey) {
+          const sameUnique = !!haveByKey.unique === !!o.unique;
+          const samePartial = JSON.stringify(haveByKey.partialFilterExpression || null)
+            === JSON.stringify(o.partialFilterExpression || null);
+          if (sameUnique && samePartial) {
+            indexSkipped += 1;
+            continue;
+          }
+          await db.collection(def.name).dropIndex(haveByKey.name);
+          log(`   thay index cũ ${def.name}.${haveByKey.name} -> ${o.name}`);
+        }
+
+        toCreate.push({ key: want.keys, ...o });
       }
 
-      await db.collection(def.name).createIndexes(
-        def.indexes.map((i) => ({ key: i.keys, ...i.options })),
-      );
+      if (toCreate.length > 0) {
+        await db.collection(def.name).createIndexes(toCreate);
+        indexCreated += toCreate.length;
+      }
       indexCount += def.indexes.length;
     }
 
-    log(`   ${def.name.padEnd(20)} <- ${def.replaces.join(', ')}`);
+    const srcDesc = def.replaces && def.replaces.length > 0
+      ? `<- ${def.replaces.join(', ')}`
+      : '(mở rộng — chỉ quản lý index)';
+    log(`   ${def.name.padEnd(20)} ${srcDesc}`);
   }
 
   log(
-    `\n   ✔ ${COLLECTIONS.length} collection (${createdCount} tạo mới), ${indexCount} index. `
+    `\n   ✔ ${targets.length} collection (${createdCount} tạo mới), ${indexCount} index (${indexCreated} tạo mới, ${indexSkipped} đã có). `
     + `Thay cho ${COLLECTIONS.reduce((n, c) => n + c.replaces.length, 0)} bảng MySQL.`,
   );
 
-  return { collections: COLLECTIONS.length, created: createdCount, indexes: indexCount };
+  return {
+    collections: targets.length,
+    created: createdCount,
+    indexes: indexCount,
+    indexCreated,
+    indexSkipped,
+  };
 }
 
 module.exports = { COLLECTIONS, COLLECTION_NAMES, LEGACY_COLLECTIONS, syncSchema };

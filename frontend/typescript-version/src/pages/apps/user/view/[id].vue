@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserManagementStore, type UserProfileDetail } from '@/stores/useUserManagementStore'
 import { useAuthStore } from '@/stores/useAuthStore'
+import { appConfirm } from '@/composables/useAppDialog'
 
 const route = useRoute()
 const router = useRouter()
@@ -288,10 +289,17 @@ const handleSaveEdit = async () => {
 const handleToggleSuspend = async () => {
   if (!user.value) return
   const isAct = user.value.status === 'ACTIVE'
-  const msg = isAct
-    ? `Bạn có chắc chắn muốn tạm khóa tài khoản "${user.value.fullName}"?`
-    : `Kích hoạt lại tài khoản "${user.value.fullName}"?`
-  if (!confirm(msg)) return
+  const ok = await appConfirm({
+    title: isAct ? 'Tạm khóa tài khoản' : 'Kích hoạt lại tài khoản',
+    message: isAct
+      ? `Bạn có chắc chắn muốn tạm khóa tài khoản "${user.value.fullName}"? Người dùng sẽ không thể đăng nhập cho đến khi được mở lại.`
+      : `Kích hoạt lại tài khoản "${user.value.fullName}" để người dùng có thể đăng nhập trở lại?`,
+    confirmText: isAct ? 'Tạm khóa' : 'Kích hoạt lại',
+    cancelText: 'Hủy bỏ',
+    color: isAct ? 'warning' : 'success',
+    icon: isAct ? 'ri-lock-line' : 'ri-lock-unlock-line',
+  })
+  if (!ok) return
 
   try {
     await store.toggleUserStatus(user.value.id, user.value.status)

@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCrmStore } from '@/stores/useCrmStore'
+import { appConfirm } from '@/composables/useAppDialog'
 
 const crm = useCrmStore()
 const router = useRouter()
@@ -73,7 +74,11 @@ const statusMeta: Record<string, { label: string; color: string }> = {
   CONVERTED: { label: 'Đã mở Thương vụ', color: 'success' },
 }
 
+let leadsSearchTimer: ReturnType<typeof setTimeout> | null = null
+let leadsReqSeq = 0
+
 const fetchLeads = async () => {
+  const seq = ++leadsReqSeq
   isLoading.value = true
   try {
     const params = new URLSearchParams()
@@ -83,17 +88,23 @@ const fetchLeads = async () => {
     if (regionFilter.value !== 'ALL') params.set('region', regionFilter.value)
 
     const data = await crm.apiGet(`/leads?${params.toString()}`)
+    if (seq !== leadsReqSeq) return
     leads.value = data.leads || []
     rules.value = data.rules || []
     staff.value = data.staff || []
     stats.value = data.stats || stats.value
   }
   catch (err: any) {
-    notify(err.message || 'Lỗi tải Leads', 'error')
+    if (seq === leadsReqSeq) notify(err.message || 'Lỗi tải Leads', 'error')
   }
   finally {
-    isLoading.value = false
+    if (seq === leadsReqSeq) isLoading.value = false
   }
+}
+
+const onSearchLeads = () => {
+  if (leadsSearchTimer) clearTimeout(leadsSearchTimer)
+  leadsSearchTimer = setTimeout(() => { fetchLeads() }, 300)
 }
 
 onMounted(() => {
@@ -163,7 +174,15 @@ const confirmConvert = async () => {
 }
 
 const deleteLead = async (l: any) => {
-  if (!confirm(`Xóa khách tiềm năng "${l.fullName}"?`)) return
+  const ok = await appConfirm({
+    title: 'Xóa khách hàng tiềm năng',
+    message: `Bạn có chắc chắn muốn xóa khách hàng tiềm năng "${l.fullName}"?`,
+    confirmText: 'Xóa Lead',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-delete-bin-line',
+  })
+  if (!ok) return
   try {
     await crm.apiSend('DELETE', `/leads/${l.id}`)
     notify('Đã xóa Lead')
@@ -196,7 +215,15 @@ const saveRule = async () => {
 }
 
 const deleteRule = async (r: any) => {
-  if (!confirm(`Xóa quy tắc "${r.name}"?`)) return
+  const ok = await appConfirm({
+    title: 'Xóa quy tắc phân bổ',
+    message: `Bạn có chắc chắn muốn xóa quy tắc phân bổ tự động "${r.name}"?`,
+    confirmText: 'Xóa quy tắc',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-delete-bin-line',
+  })
+  if (!ok) return
   try {
     await crm.apiSend('DELETE', `/lead-rules/${r.id}`)
     notify('Đã xóa quy tắc')
@@ -255,7 +282,7 @@ const deleteRule = async (r: any) => {
       <!-- TAB 1: DANH SÁCH LEADS -->
       <div v-if="subTab === 'leads'" class="pa-4">
         <div class="d-flex flex-wrap gap-3 mb-4">
-          <VTextField v-model="search" placeholder="Tìm tên, công ty, SĐT, nhu cầu..." prepend-inner-icon="ri-search-line" density="comfortable" variant="outlined" hide-details clearable style="min-width: 260px; flex: 1;" @update:model-value="fetchLeads" />
+          <VTextField v-model="search" placeholder="Tìm tên, công ty, SĐT, nhu cầu..." prepend-inner-icon="ri-search-line" density="comfortable" variant="outlined" hide-details clearable style="min-width: 260px; flex: 1;" @update:model-value="onSearchLeads" />
           <VSelect v-model="statusFilter" :items="[{ title: 'Tất cả trạng thái', value: 'ALL' }, { title: 'Mới tiếp nhận', value: 'NEW' }, { title: 'Chăm sóc sau', value: 'CONTACTED' }, { title: 'Cần tư vấn ngay', value: 'QUALIFIED' }, { title: 'Đã mở Thương vụ', value: 'CONVERTED' }]" density="comfortable" variant="outlined" hide-details style="min-width: 190px;" @update:model-value="fetchLeads" />
           <VSelect
             v-model="regionFilter"

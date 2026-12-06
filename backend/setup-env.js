@@ -54,6 +54,15 @@ function main() {
     content = withKey;
     if (keyFilled) changes.push('sinh ASSET_SECRET_KEY mới');
 
+    if (!/^JWT_SECRET=/m.test(content)) {
+        content = `${content.trimEnd()}\n\n# Khoá ký JWT HS256 (64 ký tự hex)\nJWT_SECRET=${newKey()}\n`;
+        changes.push('bổ sung JWT_SECRET mới');
+    } else {
+        const [withJwt, jwtFilled] = fillIfEmpty(content, 'JWT_SECRET', newKey());
+        content = withJwt;
+        if (jwtFilled) changes.push('sinh JWT_SECRET mới');
+    }
+
     if (created) {
         fs.writeFileSync(ENV, content, 'utf8');
         console.log('✔ Đã tạo backend/.env từ .env.example');

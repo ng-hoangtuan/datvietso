@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useCrmStore } from '@/stores/useCrmStore'
+import { appConfirm, appPrompt } from '@/composables/useAppDialog'
 
 const props = defineProps<{
   modelValue: boolean
@@ -152,7 +153,23 @@ const markStatus = async (status: 'WON' | 'LOST') => {
   if (!props.dealId || access.value.isPartialView) return
   let lostReason = ''
   if (status === 'LOST') {
-    const r = prompt('Nhập lý do thương vụ thất bại:', 'Khách hàng hoãn ngân sách / chọn đối thủ cạnh tranh')
+    const r = await appPrompt({
+      title: 'Ghi nhận Thương vụ thất bại',
+      message: 'Chọn nhanh hoặc nhập lý do thương vụ chưa chốt được để phục vụ báo cáo phân tích:',
+      inputLabel: 'Lý do thất bại',
+      defaultValue: 'Khách hàng hoãn ngân sách / chọn đối thủ cạnh tranh',
+      suggestions: [
+        'Khách hàng hoãn ngân sách sang quý sau',
+        'Khách hàng chọn đối thủ có giá thấp hơn',
+        'Chưa đáp ứng yêu cầu kỹ thuật đặc thù',
+        'Không liên hệ được với người ra quyết định',
+      ],
+      confirmText: 'Xác nhận thất bại',
+      cancelText: 'Hủy bỏ',
+      color: 'error',
+      icon: 'ri-close-circle-line',
+      required: true,
+    })
     if (r === null) return
     lostReason = r
   }
@@ -322,7 +339,16 @@ const inviteCollaborator = async () => {
 }
 
 const removeCollaborator = async (userId: string) => {
-  if (!props.dealId || !confirm('Thu hồi quyền truy cập của cộng tác viên này khỏi thương vụ?')) return
+  if (!props.dealId) return
+  const ok = await appConfirm({
+    title: 'Thu hồi quyền cộng tác',
+    message: 'Thu hồi quyền truy cập của cộng tác viên này khỏi thương vụ? Họ sẽ không còn xem được chi tiết thương vụ này nữa.',
+    confirmText: 'Thu hồi quyền',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-user-unfollow-line',
+  })
+  if (!ok) return
   try {
     await crm.apiSend('DELETE', `/deals/${props.dealId}/collaborators/${userId}`)
     notify('Đã thu hồi quyền cộng tác viên')

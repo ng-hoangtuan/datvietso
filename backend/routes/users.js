@@ -1,5 +1,6 @@
 const express = require('express');
 const { ObjectId } = require('mongodb');
+const { hashPassword } = require('../services/authCrypto');
 
 module.exports = function (db, io) {
     const router = express.Router();
@@ -547,7 +548,8 @@ module.exports = function (db, io) {
             const newUserDoc = {
                 username: cleanUsername,
                 email: cleanEmail,
-                passwordHash: password || '123456',
+                passwordHash: hashPassword((password && String(password).trim()) || '123456'),
+                mustChangePassword: true,
                 fullName: fullName.trim(),
                 phone: phone ? phone.trim() : null,
                 avatar: avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(fullName.trim())}`,
@@ -656,7 +658,7 @@ module.exports = function (db, io) {
             }
 
             if (password && password.trim()) {
-                updateFields.passwordHash = password.trim();
+                updateFields.passwordHash = hashPassword(password.trim());
             }
 
             // Cập nhật snapshot phòng ban / chức vụ
@@ -748,7 +750,7 @@ module.exports = function (db, io) {
 
             await users.updateOne(
                 { _id: new ObjectId(id) },
-                { $set: { passwordHash: newPassword, updatedAt: new Date() } }
+                { $set: { passwordHash: hashPassword(String(newPassword).trim()), mustChangePassword: true, updatedAt: new Date() } }
             );
 
             res.json({ message: 'Đặt lại mật khẩu thành công!', id, newPassword });

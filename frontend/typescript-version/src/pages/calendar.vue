@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useCalendarStore, type CalendarEvent, type CalendarCategory } from '@/stores/useCalendarStore'
+import { appAlert } from '@/composables/useAppDialog'
 
 const calendarStore = useCalendarStore()
 
@@ -559,7 +560,12 @@ async function saveEvent() {
   // Kiểm tra thời gian quá khứ & logic hợp lệ
   if (!validateFormDateTime()) {
     if (formError.value) {
-      alert(formError.value)
+      await appAlert({
+        title: 'Thời gian không hợp lệ',
+        message: formError.value,
+        color: 'warning',
+        icon: 'ri-calendar-close-line',
+      })
     }
     return
   }
@@ -609,7 +615,12 @@ async function saveEvent() {
     await calendarStore.fetchEvents()
     isDrawerOpen.value = false
   } catch (err: any) {
-    alert(err.message || 'Lỗi khi lưu sự kiện')
+    await appAlert({
+      title: 'Không thể lưu sự kiện',
+      message: err.message || 'Lỗi khi lưu sự kiện',
+      color: 'error',
+      icon: 'ri-error-warning-line',
+    })
   } finally {
     isSubmitting.value = false
   }
@@ -625,7 +636,12 @@ async function confirmDeleteEvent() {
     isDeleteConfirmOpen.value = false
     isDrawerOpen.value = false
   } catch (err: any) {
-    alert(err.message || 'Lỗi khi xóa sự kiện')
+    await appAlert({
+      title: 'Không thể xóa sự kiện',
+      message: err.message || 'Lỗi khi xóa sự kiện',
+      color: 'error',
+      icon: 'ri-error-warning-line',
+    })
   } finally {
     isSubmitting.value = false
   }

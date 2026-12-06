@@ -9,6 +9,7 @@
 const http = require('http');
 const os = require('os');
 const { gateToken, COOKIE } = require('../../middleware/gate');
+const { signJwt } = require('../../services/authCrypto');
 
 function localIp() {
   const nets = os.networkInterfaces();
@@ -86,8 +87,8 @@ const put = (p, body, o = {}) => request(p, { ...o, method: 'PUT', body });
 const patch = (p, body, o = {}) => request(p, { ...o, method: 'PATCH', body });
 const del = (p, o = {}) => request(p, { ...o, method: 'DELETE' });
 
-/** Token của tầng auth hiện tại: dvs_token_<userId>_<timestamp>, chưa có chữ ký. */
-const tokenFor = (userId) => `dvs_token_${String(userId)}_${Date.now()}`;
+/** Token JWT HS256 ký thật cho kiểm thử. */
+const tokenFor = (userId) => signJwt({ sub: String(userId) });
 
 /** Đợi backend sẵn sàng. */
 async function waitReady(tries = 20, delayMs = 500) {

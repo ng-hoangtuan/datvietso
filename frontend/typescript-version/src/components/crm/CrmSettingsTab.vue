@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useCrmStore } from '@/stores/useCrmStore'
+import { appConfirm } from '@/composables/useAppDialog'
 
 const crm = useCrmStore()
 
@@ -83,7 +84,15 @@ const toggleItem = async (cat: string, item: any) => {
 }
 
 const deleteItem = async (cat: string, item: any) => {
-  if (!confirm(`Xóa "${item.name}"? (Các thương vụ cũ đã gắn mục này vẫn giữ nguyên lịch sử an toàn)`)) return
+  const ok = await appConfirm({
+    title: 'Xóa mục cấu hình CRM',
+    message: `Xóa "${item.name}" khỏi danh mục cấu hình?\n(Các thương vụ cũ đã gắn mục này vẫn giữ nguyên lịch sử an toàn.)`,
+    confirmText: 'Xóa mục này',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-delete-bin-line',
+  })
+  if (!ok) return
   try {
     await crm.apiSend('DELETE', `/settings/${cat}/${item.id}`)
     notify('Đã xóa mục cấu hình')

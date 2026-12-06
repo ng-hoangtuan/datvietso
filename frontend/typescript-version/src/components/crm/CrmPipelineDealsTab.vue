@@ -49,7 +49,11 @@ const formatMoney = (v?: number | null) => {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(v)
 }
 
+let dealsSearchTimer: ReturnType<typeof setTimeout> | null = null
+let dealsReqSeq = 0
+
 const fetchDeals = async () => {
+  const seq = ++dealsReqSeq
   isLoading.value = true
   try {
     const params = new URLSearchParams()
@@ -58,6 +62,7 @@ const fetchDeals = async () => {
     if (search.value.trim()) params.set('search', search.value.trim())
 
     const data = await crm.apiGet(`/deals?${params.toString()}`)
+    if (seq !== dealsReqSeq) return
     pipelines.value = data.pipelines || []
     if (!selectedPipelineId.value && data.activePipeline?.id) {
       selectedPipelineId.value = data.activePipeline.id
@@ -67,11 +72,16 @@ const fetchDeals = async () => {
     totalPipelineValue.value = data.totalPipelineValue || 0
   }
   catch (err: any) {
-    notify(err.message || 'Lỗi tải danh sách thương vụ', 'error')
+    if (seq === dealsReqSeq) notify(err.message || 'Lỗi tải danh sách thương vụ', 'error')
   }
   finally {
-    isLoading.value = false
+    if (seq === dealsReqSeq) isLoading.value = false
   }
+}
+
+const onSearchDeals = () => {
+  if (dealsSearchTimer) clearTimeout(dealsSearchTimer)
+  dealsSearchTimer = setTimeout(() => { fetchDeals() }, 300)
 }
 
 const fetchAccounts = async () => {
@@ -187,7 +197,7 @@ const getStageLabel = (code: string) => stages.value.find(s => s.code === code)?
             hide-details
             clearable
             style="min-width: 260px;"
-            @update:model-value="fetchDeals"
+            @update:model-value="onSearchDeals"
           />
           <VSelect
             v-model="statusFilter"

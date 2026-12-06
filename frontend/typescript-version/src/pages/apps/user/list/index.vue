@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserManagementStore, type UserItem } from '@/stores/useUserManagementStore'
+import { appConfirm } from '@/composables/useAppDialog'
 
 const router = useRouter()
 const store = useUserManagementStore()
@@ -217,7 +218,15 @@ const handleConfirmDelete = async () => {
 // Xóa hàng loạt
 const handleBulkDelete = async () => {
   if (selectedUserIds.value.length === 0) return
-  if (!confirm(`Bạn có chắc chắn muốn xóa ${selectedUserIds.value.length} người dùng đã chọn không?`)) return
+  const ok = await appConfirm({
+    title: 'Xóa nhiều người dùng',
+    message: `Bạn có chắc chắn muốn xóa ${selectedUserIds.value.length} người dùng đã chọn? Thao tác này không thể hoàn tác.`,
+    confirmText: 'Xóa đã chọn',
+    cancelText: 'Hủy bỏ',
+    color: 'error',
+    icon: 'ri-delete-bin-line',
+  })
+  if (!ok) return
   try {
     await store.bulkDeleteUsers(selectedUserIds.value)
     selectedUserIds.value = []

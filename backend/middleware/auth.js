@@ -1,28 +1,29 @@
 /**
- * Chặn request chưa đăng nhập.
+ * Xác thực JWT ký HMAC-SHA256 (`HS256`) qua header Authorization: Bearer <jwt>
+ * hoặc cookie HttpOnly `dvs_session`.
  *
- * CẢNH BÁO — ĐÂY KHÔNG PHẢI XÁC THỰC THẬT.
- * Token hiện tại là `dvs_token_<userId>_<timestamp>`, KHÔNG có chữ ký. Ai cũng
- * tự gõ ra một chuỗi như vậy với userId của người khác. Middleware này chỉ bảo
- * đảm "có một người dùng tồn tại đứng sau request", đủ để chặn bot ẩn danh và
- * lỗi gọi nhầm — KHÔNG chặn được người cố tình giả mạo.
- *
- * Sửa tận gốc = ký JWT ở `routes/auth.js`. Khi làm việc đó thì chỉ cần thay
- * phần đọc token trong file này, mọi route đã gắn middleware giữ nguyên.
- * Xem MONGODB.md mục 7 và Docs/danh-gia-dac-ta-tai-san-so.md mục 2.1.
+ * Mọi token tự ghép không có chữ ký (`dvs_token_<id>_<ts>`) đều bị từ chối (401).
  */
 const { ObjectId } = require('mongodb');
+const { verifyJwt, readSessionCookie } = require('../services/authCrypto');
 
-/** Lấy userId từ header Authorization. null nếu thiếu hoặc sai định dạng. */
+/** Lấy userId đã xác thực chữ ký từ Bearer JWT hoặc cookie HttpOnly `dvs_session`. */
 function userIdFromRequest(req) {
+    let rawToken = null;
     const header = req.headers.authorization;
-    if (!header) return null;
+    if (header && /^Bearer\s+/i.test(String(header))) {
+        rawToken = String(header).replace(/^Bearer\s+/i, '').trim();
+    } else {
+        rawToken = readSessionCookie(req);
+    }
 
-    // ObjectId không chứa '_' nên tách theo '_' vẫn đúng, giống /api/auth/me
-    const parts = String(header).replace('Bearer ', '').split('_');
-    const userId = parts[2];
+    if (!rawToken) return null;
 
-    return userId && ObjectId.isValid(userId) ? userId : null;
+    const payload = verifyJwt(rawToken);
+    if (!payload || !payload.sub) return null;
+
+    const userId = String(payload.sub);
+    return ObjectId.isValid(userId) ? userId : null;
 }
 
 /**

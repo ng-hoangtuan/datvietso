@@ -7,8 +7,9 @@ services:
     image: mongo:7
     container_name: dvs-mongo
     restart: unless-stopped
+    # Chỉ bind vào 127.0.0.1 của máy chủ — tuyệt đối không mở cổng 27017 ra LAN/VLAN
     ports:
-      - "${MONGO_PORT:-27017}:27017"
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
     # Chạy dạng single-node replica set để dùng được transactions + change streams.
     # Transactions là thứ thay cho các ràng buộc mà MySQL từng lo hộ (cấp phát tài
     # sản, xóa tài sản kèm cascade), nên ở đây là bắt buộc chứ không phải tùy chọn.

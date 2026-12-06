@@ -10,6 +10,7 @@ import {
   type PoolKeyDetail,
 } from '@/stores/useAssetStore'
 import { usePermissionStore } from '@/stores/usePermissionStore'
+import { appConfirm, appPrompt, appAlert } from '@/composables/useAppDialog'
 
 const props = withDefaults(
   defineProps<{
@@ -236,16 +237,34 @@ const submitReassign = async () => {
 
 // IT Member xác nhận kích hoạt
 const handleActivate = async (req: LicenseRequestItem) => {
-  if (!confirm(`Xác nhận bạn đã kích hoạt và đối soát thành công license cho khách hàng "${req.customerName}"?`)) return
+  const confirmed = await appConfirm({
+    title: 'Xác nhận kích hoạt License',
+    message: `Xác nhận bạn đã kích hoạt và đối soát thành công bản quyền "${req.licenseName}" cho khách hàng "${req.customerName}"?`,
+    confirmText: 'Xác nhận kích hoạt',
+    cancelText: 'Hủy bỏ',
+    color: 'success',
+    icon: 'ri-checkbox-circle-line',
+  })
+  if (!confirmed) return
   isSubmitting.value = true
   try {
     const ok = await store.activateLicense(req.id)
     if (!ok && store.lastError) {
-      alert(store.lastError)
+      await appAlert({
+        title: 'Không thể kích hoạt License',
+        message: store.lastError,
+        color: 'error',
+        icon: 'ri-error-warning-line',
+      })
     }
   }
   catch (e: any) {
-    alert(e?.message || 'Lỗi kích hoạt license')
+    await appAlert({
+      title: 'Lỗi kích hoạt License',
+      message: e?.message || 'Lỗi kích hoạt license',
+      color: 'error',
+      icon: 'ri-error-warning-line',
+    })
   }
   finally {
     isSubmitting.value = false
@@ -254,7 +273,22 @@ const handleActivate = async (req: LicenseRequestItem) => {
 
 // Admin thu hồi Key về Pool (Returned -> Available)
 const handleReturnKey = async (req: LicenseRequestItem) => {
-  const reason = prompt(`Nhập lý do thu hồi Key về kho Pool đối với yêu cầu [${req.code}]:`, 'Khách hàng hủy yêu cầu / cấp nhầm loại key')
+  const reason = await appPrompt({
+    title: `Thu hồi Key về kho Pool [${req.code}]`,
+    message: `Nhập lý do thu hồi Key của khách hàng "${req.customerName}" về kho Pool:`,
+    inputLabel: 'Lý do thu hồi',
+    defaultValue: 'Khách hàng hủy yêu cầu / cấp nhầm loại key',
+    suggestions: [
+      'Khách hàng hủy yêu cầu / cấp nhầm loại key',
+      'Khách hàng đổi gói bản quyền khác',
+      'Điều phối lại sang dự án khác',
+    ],
+    confirmText: 'Thu hồi về Pool',
+    cancelText: 'Hủy bỏ',
+    color: 'warning',
+    icon: 'ri-arrow-go-back-line',
+    required: true,
+  })
   if (reason === null) return
   isSubmitting.value = true
   try {

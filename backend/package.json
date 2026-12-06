@@ -14,6 +14,7 @@
     "seed:chat": "node migrate.js --fresh --seed --only=conversations,messages",
     "enrich": "node scripts/seed_enrich.js",
     "enrich:big": "node scripts/seed_enrich.js --scale=3",
+    "security:hash-passwords": "node scripts/hash-existing-passwords.js",
     "test": "node tests/run.js",
     "test:fast": "node tests/run.js --fast",
     "test:data": "node tests/01-data-integrity.js",

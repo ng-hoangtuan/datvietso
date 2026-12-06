@@ -1,0 +1,35 @@
+# ==============================================================================
+# CADDYFILE PRODUCTION — ĐẤT VIỆT SỐ (HTTPS TỰ ĐỘNG QUA LET'S ENCRYPT)
+# ==============================================================================
+# Khi có tên miền riêng (VD: erp.datvietso.vn):
+#   1. Trỏ bản ghi A của tên miền về IP máy chủ (hoặc DNS nội bộ + Cloudflare DNS-01)
+#   2. Thay `erp.datvietso.vn` bên dưới bằng tên miền thật của bạn
+#   3. Trong `backend/.env`, đặt:
+#        HOST=127.0.0.1
+#        PORT=5000
+#        ALLOWED_ORIGINS=https://erp.datvietso.vn
+#        COOKIE_SECURE=true
+#   4. Chạy: `caddy run --config deploy/Caddyfile`
+#
+# Caddy tự động:
+#   - Xin & tự gia hạn chứng chỉ SSL/TLS Let's Encrypt
+#   - Redirect HTTP (80) -> HTTPS (443)
+#   - Bật HTTP/2, HTTP/3 và chuyển tiếp WebSocket (WSS) cho Socket.IO
+# ==============================================================================
+
+erp.datvietso.vn {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:5000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

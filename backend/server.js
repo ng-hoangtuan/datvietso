@@ -15,6 +15,15 @@ const { toSocketMessage, emitToConversation } = require('./services/chat');
 const { scheduleAssetMonitor } = require('./jobs/assetMonitor');
 const { requireAuth, requireActor, isDemoMode } = require('./middleware/auth');
 const { mountGate } = require('./middleware/gate');
+const { createCompression } = require('./middleware/compression');
+const {
+    securityHeaders,
+    createRateLimiter,
+    createCorsOriginHandler,
+    parseAllowedOrigins,
+    isSafeUploadFilename,
+    isInlineImage,
+} = require('./middleware/security');
 
 process.on('uncaughtException', (err) => {
     console.error('[Process] Uncaught Exception:', err);
@@ -24,14 +33,17 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const app = express();
-app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(securityHeaders());
+app.use(cors({ origin: createCorsOriginHandler(), credentials: true }));
+app.use(createCompression({ threshold: 1024, brotliQuality: 4, gzipLevel: 6 }));
+app.use(express.json({ limit: '2mb' }));
 
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });
 }
-app.use('/uploads', express.static(uploadDir));
 
 /**
  * Mọi địa chỉ IPv4 ngoài loopback của máy này, để in ra lúc khởi động.
@@ -54,10 +66,12 @@ function lanAddresses() {
     return out;
 }
 
+const allowedOriginsSet = parseAllowedOrigins();
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: {
-        origin: "*",
+        origin: allowedOriginsSet ? Array.from(allowedOriginsSet) : true,
+        credentials: true,
         methods: ["GET", "POST"]
     }
 });
@@ -70,16 +84,24 @@ const storage = multer.diskStorage({
     filename: (req, file, cb) => cb(null, `${Date.now()}-${path.basename(file.originalname)}`)
 });
 const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 25);
-const upload = multer({ storage, limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024 } });
+const upload = multer({
+    storage,
+    limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        if (!isSafeUploadFilename(file.originalname)) {
+            const err = new Error('Định dạng tệp không được phép tải lên vì lý do bảo mật (chặn HTML, SVG, mã thực thi)');
+            err.code = 'UNSAFE_FILE_TYPE';
+            return cb(err);
+        }
+        return cb(null, true);
+    },
+});
 
-// API Upload File / Media
-// Upload BẮT BUỘC đăng nhập. Trước đây bất kỳ ai cũng POST file lên được, mỗi
-// file tới 25MB và không giới hạn số lần — trong LAN thì không sao, mở ra
-// Internet là ai cũng ghi đầy ổ đĩa máy chủ được.
-// `uploadGuard` gán sau khi có handle Mongo (xem start()).
+// Handler tải tệp — được gắn trong start() SAU mountGate để cổng vào bảo vệ cả
+// /uploads lẫn /api/upload.
 let uploadGuard = (req, res, next) => res.status(503).json({ error: 'Server chưa sẵn sàng' });
 
-app.post('/api/upload', (req, res, next) => uploadGuard(req, res, next), (req, res) => {
+function handleUpload(req, res) {
     upload.single('file')(req, res, (err) => {
         if (err) {
             // Vượt giới hạn dung lượng thì trả 413 thay vì để multer ném ra 500
@@ -93,9 +115,6 @@ app.post('/api/upload', (req, res, next) => uploadGuard(req, res, next), (req, r
 
         // URL TƯƠNG ĐỐI theo mặc định: trình duyệt tự ghép với origin nó đang mở,
         // nên file tải được dù máy khách vào bằng localhost, IP LAN hay tên miền.
-        // Bản cũ ghép `req.get('host')` — qua proxy của vite thì host là
-        // 127.0.0.1:5000 nên máy khác trong LAN không mở được file.
-        // Chỉ đặt PUBLIC_URL khi file nằm ở tên miền khác (CDN, S3...).
         const base = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
         res.json({
             url: `${base}/uploads/${req.file.filename}`,
@@ -104,7 +123,7 @@ app.post('/api/upload', (req, res, next) => uploadGuard(req, res, next), (req, r
             size: req.file.size,
         });
     });
-});
+}
 
 // Mọi route đều cần handle MongoDB nên được gắn trong start() ở cuối file, sau
 // khi kết nối xong. `mongoDb` cũng được socket handler dùng.
@@ -451,10 +470,43 @@ const PORT = process.env.PORT || 5000;
 async function start() {
     mongoDb = await connectMongo();
 
-    // Cổng vào phải đứng TRƯỚC mọi route, kể cả file tĩnh — xem middleware/gate.js
+    // Cổng vào phải đứng TRƯỚC mọi route, kể cả /uploads, /api/upload và file tĩnh — xem middleware/gate.js
     mountGate(app, express);
 
+    // Rate Limit chống brute-force đăng nhập (chỉ đếm lần đăng nhập thất bại) & chống spam upload / dò key
+    const loginLimiter = createRateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: Number(process.env.LOGIN_RATE_LIMIT || 10),
+        skipSuccessfulRequests: true,
+        keyGenerator: (req) => `${req.ip || 'ip'}:${String(req.body?.employee_code || '').trim().toLowerCase()}`,
+        message: 'Nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+    });
+    const uploadLimiter = createRateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: 60,
+        message: 'Tải tệp quá nhanh, vui lòng thử lại sau ít phút.',
+    });
+    const secretRevealLimiter = createRateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: 25,
+        message: 'Bạn đã tra cứu khóa bí mật quá nhiều lần trong 15 phút. Vui lòng chờ.',
+    });
+
     uploadGuard = requireAuth(mongoDb);
+    app.use('/uploads', express.static(uploadDir, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            // Tệp không phải ảnh (PDF, DOCX, XLSX, ZIP...) ép tải xuống để chặn Stored XSS
+            if (!isInlineImage(filePath)) {
+                res.setHeader('Content-Disposition', 'attachment');
+            }
+        },
+    }));
+    app.post('/api/upload', uploadLimiter, (req, res, next) => uploadGuard(req, res, next), handleUpload);
+    app.use('/api/auth/login', loginLimiter);
+    app.use('/api/assets/digital/:id/reveal-secret', secretRevealLimiter);
+    app.use('/api/assets/license-requests/:id/reveal-key', secretRevealLimiter);
 
     // Chặn request KHÔNG có danh tính nào trên các router vốn không kiểm gì.
     //
@@ -515,12 +567,19 @@ async function start() {
 
     if (hasFrontend) {
         // redirect:false rất quan trọng ở đây. Vite đặt file tĩnh vào
-        // dist/assets/, trùng tên với route /assets của app. Mặc định
-        // express.static thấy có thư mục cùng tên sẽ trả 301 về '/assets/',
-        // nên vào trang Quản lý Tài sản bị nhảy URL một nhịp thừa. Tắt đi thì
-        // '/assets' rơi xuống SPA fallback đúng như mọi route khác, còn
-        // '/assets/index-xxx.js' vẫn phục vụ bình thường vì đó là file có thật.
-        app.use(express.static(distDir, { redirect: false }));
+        // dist/assets/, trùng tên với route /assets của app.
+        // Các file có hash trong /assets/* được cache 1 năm (immutable),
+        // còn index.html luôn no-cache để bản build mới nhận ngay.
+        app.use(express.static(distDir, {
+            redirect: false,
+            setHeaders: (res, filePath) => {
+                if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+                    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+                } else if (path.basename(filePath) === 'index.html') {
+                    res.setHeader('Cache-Control', 'no-cache');
+                }
+            },
+        }));
 
         // SPA fallback: mọi đường dẫn KHÔNG phải API/upload/socket đều trả
         // index.html để vue-router tự xử lý. Dùng middleware thay cho
@@ -531,18 +590,39 @@ async function start() {
                 || req.path.startsWith('/uploads/')
                 || req.path.startsWith('/socket.io/')) return next();
 
+            res.setHeader('Cache-Control', 'no-cache');
             return res.sendFile(path.join(distDir, 'index.html'));
         });
     }
 
-    server.listen(PORT, '0.0.0.0', () => {
-        console.log(`Server is running on port ${PORT}`);
+    // Bắt lỗi JSON sai cú pháp hoặc lỗi chưa bắt từ middleware, luôn trả JSON gọn
+    app.use((err, req, res, next) => {
+        if (err && err.type === 'entity.parse.failed') {
+            return res.status(400).json({ error: 'Dữ liệu JSON gửi lên không hợp lệ' });
+        }
+        if (err && err.type === 'entity.too.large') {
+            return res.status(413).json({ error: 'Nội dung yêu cầu vượt quá giới hạn cho phép' });
+        }
+        console.error('[Express] Unhandled error:', err);
+        if (res.headersSent) return next(err);
+        return res.status(err?.status || 500).json({ error: err?.message || 'Lỗi máy chủ nội bộ' });
+    });
+
+    const HOST = process.env.HOST || '0.0.0.0';
+    server.listen(PORT, HOST, () => {
+        console.log(`Server is running on ${HOST}:${PORT}`);
         console.log(`  Local:   http://localhost:${PORT}`);
-        for (const addr of lanAddresses()) {
-            console.log(`  Network: http://${addr}:${PORT}`);
+        if (HOST === '0.0.0.0') {
+            for (const addr of lanAddresses()) {
+                console.log(`  Network: http://${addr}:${PORT}`);
+            }
+        } else {
+            console.log(`  Bind:    chỉ nội bộ ${HOST} (chạy sau Reverse Proxy HTTPS)`);
         }
         console.log('  MongoDB: Đã kết nối cơ sở dữ liệu (nhân sự, tài sản, chat, lịch, phân quyền)');
-        console.log(`  Upload: tối đa ${MAX_UPLOAD_MB}MB/tệp -> ${uploadDir} (cần đăng nhập)`);
+        console.log('  Nén HTTP: Brotli (q=4) / Gzip (lv=6), ngưỡng >= 1KB');
+        console.log(`  Bảo mật: JWT HS256 + scrypt + Security Headers + Rate Limit${allowedOriginsSet ? ` + CORS(${allowedOriginsSet.size} origin)` : ''}`);
+        console.log(`  Upload: tối đa ${MAX_UPLOAD_MB}MB/tệp -> ${uploadDir} (cần đăng nhập, whitelist đuôi file)`);
         console.log(hasFrontend
             ? '  Frontend: phục vụ từ dist/ — chỉ cần mở MỘT cổng ra ngoài'
             : '  Frontend: chưa build (chạy vite riêng, hoặc npm run build để gộp)');
@@ -554,6 +634,7 @@ async function start() {
 
 async function shutdown(signal) {
     console.log(`\n[${signal}] Đang đóng kết nối...`);
+    if (assetMonitor) assetMonitor.stop();
     server.close();
     await closeMongo();
     process.exit(0);

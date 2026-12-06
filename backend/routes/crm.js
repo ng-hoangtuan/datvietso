@@ -549,70 +549,126 @@ module.exports = function (db, io) {
 
   router.post('/lead-rules/run-assign', auth, async (req, res) => {
     try {
-      const [rules, pendingLeads, users] = await Promise.all([
+      const [rules, pendingLeads, users, cursorDoc] = await Promise.all([
         leadRulesColl.find({ isActive: true }).sort({ priority: 1, createdAt: 1 }).toArray(),
-        leadsColl.find({ deletedAt: null, status: { $in: ['NEW', 'CONTACTED'] }, $or: [{ assignedTo: null }, { assignedTo: { $exists: false } }] }).toArray(),
-        usersColl.find({ status: 'ACTIVE' }).project({ fullName: 1, role: 1 }).toArray(),
+        leadsColl.find({
+          deletedAt: null,
+          status: { $in: ['NEW', 'CONTACTED'] },
+          $or: [{ assignedTo: null }, { assignedTo: { $exists: false } }],
+        }).project({ _id: 1, region: 1, companySize: 1, jobTitle: 1 }).toArray(),
+        usersColl.find({ status: 'ACTIVE', userType: { $ne: 'CUSTOMER' } })
+          .project({ fullName: 1, role: 1, tags: 1, 'employee.department.code': 1 })
+          .toArray(),
+        settingsColl.findOne({ key: 'lead_fallback_cursor' }),
       ]);
 
-      const fallbackPool = users.filter((u) => ['EMPLOYEE', 'DEPT_MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(u.role)).slice(0, 4);
-      let assigned = 0;
-      let rrIdx = 0;
+      // Xây dựng nhóm dự phòng chuẩn cân bằng tải:
+      //  1. Ưu tiên nhân sự thuộc khối Kinh doanh (SALES), tuyệt đối loại trừ
+      //     tài khoản quản trị (SUPER_ADMIN / ADMIN) khỏi nhóm nhận Lead dự phòng.
+      //  2. Nếu phòng SALES có ít hơn 4 nhân sự, mở rộng thêm các EMPLOYEE /
+      //     DEPT_MANAGER nội bộ khác (không cắt cứng .slice(0, 4) để mọi nhân sự
+      //     đều được chia đều).
+      const isBoss = (u) => ['SUPER_ADMIN', 'ADMIN'].includes(String(u.role || '').toUpperCase());
+      const nonBossStaff = users.filter((u) => !isBoss(u) && ['EMPLOYEE', 'DEPT_MANAGER'].includes(String(u.role || '').toUpperCase()));
+      const salesTeam = nonBossStaff.filter((u) =>
+        u.employee?.department?.code === 'SALES'
+        || (Array.isArray(u.tags) && u.tags.includes('SALES')),
+      );
+      const fallbackPool = salesTeam.length >= 4
+        ? salesTeam
+        : (nonBossStaff.length > 0 ? nonBossStaff : users);
 
-      // Số lượt mỗi quy tắc đã dùng trong lượt chạy này. Khoá là chính đối tượng
-      // quy tắc (tham chiếu ổn định trong suốt vòng lặp), giá trị là số lượt —
-      // dùng để ghi database MỘT lần ở cuối thay vì mỗi lượt một lệnh.
-      const ruleUse = new Map();
+      // Tiền xử lý sẵn từng quy tắc 1 lần trước vòng lặp (tránh dựng lại mảng
+      // expanded lặp đi lặp lại cho từng đầu mối).
+      const preparedRules = [];
+      for (const r of rules) {
+        const val = String(r.criteriaValue || '').trim().toLowerCase();
+        if (!val || !Array.isArray(r.memberAllocations) || r.memberAllocations.length === 0) continue;
+        const expanded = [];
+        for (const m of r.memberAllocations) {
+          if (!ObjectId.isValid(m.userId)) continue;
+          const uid = new ObjectId(m.userId);
+          const units = Math.max(1, Number(m.allocationUnit) || 1);
+          for (let k = 0; k < units; k++) expanded.push(uid);
+        }
+        if (expanded.length === 0) continue;
+        preparedRules.push({
+          rule: r,
+          criteriaType: r.criteriaType,
+          val,
+          expanded,
+          cursor: Number(r.lastIndex) || 0,
+          used: 0,
+        });
+      }
+
+      const now = new Date();
+      const leadOps = [];
+      let fallbackCursor = Number(cursorDoc?.lastIndex) || 0;
+      let fallbackUsed = 0;
 
       for (const lead of pendingLeads) {
         let chosenUserId = null;
-        for (const r of rules) {
-          const val = String(r.criteriaValue || '').trim().toLowerCase();
-          if (!val) continue;
-          const matchRegion = r.criteriaType === 'REGION' && (lead.region || '').toLowerCase().includes(val);
-          const matchSize = r.criteriaType === 'COMPANY_SIZE' && (lead.companySize || '').toLowerCase().includes(val);
-          const matchRole = r.criteriaType === 'CONTACT_ROLE' && (lead.jobTitle || '').toLowerCase().includes(val);
-          if ((matchRegion || matchSize || matchRole) && Array.isArray(r.memberAllocations) && r.memberAllocations.length > 0) {
-            const expanded = [];
-            for (const m of r.memberAllocations) {
-              const units = Math.max(1, Number(m.allocationUnit) || 1);
-              for (let k = 0; k < units; k++) expanded.push(m.userId);
-            }
-            // Chỉ số xoay vòng phải tăng NGAY trong bộ nhớ.
-            //
-            // Bản cũ đọc r.lastIndex từ mảng `rules` nạp một lần ở đầu hàm, rồi
-            // chỉ $inc xuống database. Giá trị trong bộ nhớ không đổi, nên suốt
-            // một lượt chạy chỉ số đứng tại chỗ và mọi đầu mối khớp quy tắc đó
-            // rơi vào đúng một người: 4/5 quy tắc dồn hết việc cho một người dù
-            // đã khai 2-3 thành viên kèm trọng số (kiểm thử 08.1).
-            const pick = expanded[(r.lastIndex || 0) % expanded.length];
-            if (ObjectId.isValid(pick)) {
-              chosenUserId = new ObjectId(pick);
-              r.lastIndex = (r.lastIndex || 0) + 1;
-              ruleUse.set(r, (ruleUse.get(r) || 0) + 1);
-              break;
-            }
+        const regionL = (lead.region || '').toLowerCase();
+        const sizeL = (lead.companySize || '').toLowerCase();
+        const titleL = (lead.jobTitle || '').toLowerCase();
+
+        for (const pr of preparedRules) {
+          const matched = (pr.criteriaType === 'REGION' && regionL.includes(pr.val))
+            || (pr.criteriaType === 'COMPANY_SIZE' && sizeL.includes(pr.val))
+            || (pr.criteriaType === 'CONTACT_ROLE' && titleL.includes(pr.val));
+          if (matched) {
+            chosenUserId = pr.expanded[pr.cursor % pr.expanded.length];
+            pr.cursor += 1;
+            pr.used += 1;
+            break;
           }
         }
+
         if (!chosenUserId && fallbackPool.length > 0) {
-          chosenUserId = fallbackPool[rrIdx % fallbackPool.length]._id;
-          rrIdx += 1;
+          chosenUserId = fallbackPool[fallbackCursor % fallbackPool.length]._id;
+          fallbackCursor += 1;
+          fallbackUsed += 1;
         }
+
         if (chosenUserId) {
-          await leadsColl.updateOne({ _id: lead._id }, { $set: { assignedTo: chosenUserId, updatedAt: new Date() } });
-          assigned += 1;
+          leadOps.push({
+            updateOne: {
+              filter: { _id: lead._id },
+              update: { $set: { assignedTo: chosenUserId, updatedAt: now } },
+            },
+          });
         }
       }
 
-      // Ghi lại chỉ số xoay vòng: một lệnh cho mỗi quy tắc đã dùng, $inc theo số
-      // lượt. Dùng $inc chứ không $set để hai lượt chạy song song vẫn cộng dồn
-      // đúng thay vì ghi đè nhau.
-      await Promise.all([...ruleUse.entries()].map(([r, n]) => leadRulesColl.updateOne(
-        { _id: r._id },
-        { $inc: { lastIndex: n, assignedCount: n } },
-      )));
+      // Ghi hàng loạt bằng MỘT lệnh bulkWrite thay vì N lệnh updateOne tuần tự,
+      // đồng thời cập nhật chỉ số xoay vòng bằng $inc song song.
+      const writeTasks = [];
+      if (leadOps.length > 0) {
+        writeTasks.push(leadsColl.bulkWrite(leadOps, { ordered: false }));
+      }
+      for (const pr of preparedRules) {
+        if (pr.used > 0) {
+          writeTasks.push(leadRulesColl.updateOne(
+            { _id: pr.rule._id },
+            { $inc: { lastIndex: pr.used, assignedCount: pr.used }, $set: { updatedAt: now } },
+          ));
+        }
+      }
+      if (fallbackUsed > 0) {
+        writeTasks.push(settingsColl.updateOne(
+          { key: 'lead_fallback_cursor' },
+          { $inc: { lastIndex: fallbackUsed }, $set: { updatedAt: now } },
+          { upsert: true },
+        ));
+      }
+      if (writeTasks.length > 0) await Promise.all(writeTasks);
 
-      res.json({ assignedCount: assigned, message: `Đã phân bổ tự động ${assigned} khách hàng tiềm năng theo quy tắc năng lực!` });
+      res.json({
+        assignedCount: leadOps.length,
+        fallbackPoolSize: fallbackPool.length,
+        message: `Đã phân bổ tự động ${leadOps.length} khách hàng tiềm năng theo quy tắc năng lực!`,
+      });
     } catch (err) {
       res.status(500).json({ error: 'Lỗi chạy phân bổ Lead tự động', details: err.message });
     }
@@ -1169,19 +1225,36 @@ module.exports = function (db, io) {
   router.get('/accounts', auth, async (req, res) => {
     try {
       const { search = '', region = 'ALL', icpId = 'ALL' } = req.query;
+      // Bỏ 2 field nặng (decisionTree, enrichedProfile) khỏi bảng danh sách
+      // và chỉ project field cần tổng hợp từ deals/contacts -> giảm mạnh payload & RAM.
       const [accounts, deals, contacts, settings] = await Promise.all([
-        accountsColl.find({}).sort({ updatedAt: -1 }).toArray(),
-        dealsColl.find({ deletedAt: null }).toArray(),
-        contactsColl.find({}).toArray(),
+        accountsColl.find({}).project({ decisionTree: 0, enrichedProfile: 0 }).sort({ updatedAt: -1 }).toArray(),
+        dealsColl.find({ deletedAt: null }).project({ accountId: 1, expectedValue: 1 }).toArray(),
+        contactsColl.find({}).project({ accountId: 1 }).toArray(),
         ensureSettings(),
       ]);
 
       const icpMap = Object.fromEntries((settings.icpProfiles || []).map((i) => [i.id, i.name]));
+      const dealStatsByAcc = new Map();
+      for (const d of deals) {
+        if (!d.accountId) continue;
+        const aid = String(d.accountId);
+        const cur = dealStatsByAcc.get(aid) || { count: 0, value: 0 };
+        cur.count += 1;
+        cur.value += toNum(d.expectedValue);
+        dealStatsByAcc.set(aid, cur);
+      }
+      const contactCountByAcc = new Map();
+      for (const c of contacts) {
+        if (!c.accountId) continue;
+        const aid = String(c.accountId);
+        contactCountByAcc.set(aid, (contactCountByAcc.get(aid) || 0) + 1);
+      }
 
       let list = accounts.map((a) => {
         const aid = String(a._id);
-        const accDeals = deals.filter((d) => String(d.accountId) === aid);
-        const accContacts = contacts.filter((c) => String(c.accountId) === aid);
+        const ds = dealStatsByAcc.get(aid) || { count: 0, value: 0 };
+        const cc = contactCountByAcc.get(aid) || 0;
         return {
           ...a,
           id: aid,
@@ -1189,9 +1262,9 @@ module.exports = function (db, io) {
           companySize: a.companySize || '201 - 500 nhân sự',
           annualRevenue: a.annualRevenue || '100 - 500 tỷ',
           icpName: (a.icpId && icpMap[a.icpId]) || a.icp || 'Doanh nghiệp Công nghệ & Chuyển đổi số',
-          dealsCount: accDeals.length,
-          totalDealValue: accDeals.reduce((s, d) => s + toNum(d.expectedValue), 0),
-          contactsCount: accContacts.length || (a.contacts || []).length,
+          dealsCount: ds.count,
+          totalDealValue: ds.value,
+          contactsCount: cc || (a.contacts || []).length,
         };
       });
 
@@ -1549,15 +1622,15 @@ module.exports = function (db, io) {
   // =========================================================================
   router.get('/products', auth, async (req, res) => {
     try {
-      const [products, deals, trainings, feedbacks, users] = await Promise.all([
+      const [products, deals, trainings, feedbacks, activeUserCount] = await Promise.all([
         productsColl.find({}).sort({ createdAt: -1 }).toArray(),
-        dealsColl.find({ deletedAt: null }).toArray(),
+        dealsColl.find({ deletedAt: null }).project({ products: 1, status: 1, stageCode: 1, expectedValue: 1 }).toArray(),
         trainingsColl.find({}).toArray(),
         feedbacksColl.find({}).sort({ createdAt: -1 }).toArray(),
-        usersColl.find({ status: 'ACTIVE' }).project({ fullName: 1 }).toArray(),
+        usersColl.countDocuments({ status: 'ACTIVE' }),
       ]);
 
-      const totalStaff = Math.max(1, users.length);
+      const totalStaff = Math.max(1, activeUserCount);
       const list = products.map((p) => {
         const pid = String(p._id);
         const pDeals = deals.filter((d) => (d.products || []).some((dp) => String(dp.productId) === pid || dp.code === p.code));
@@ -1692,9 +1765,9 @@ module.exports = function (db, io) {
         leadFilter.$or = [{ assignedTo: req.user.oid }, { assignedTo: req.user.id }, { createdBy: req.user.oid }];
       }
 
-      const [deals, leads, users, settings, savedReports] = await Promise.all([
-        dealsColl.find(dealFilter).toArray(),
-        leadsColl.find(leadFilter).toArray(),
+      const [deals, newLeadsCount, users, settings, savedReports] = await Promise.all([
+        dealsColl.find(dealFilter).project({ status: 1, stageCode: 1, expectedValue: 1, probability: 1, ownerId: 1, competitorIds: 1 }).toArray(),
+        leadsColl.countDocuments(leadFilter),
         usersColl.find({ status: 'ACTIVE' }).project({ fullName: 1, avatar: 1, role: 1 }).toArray(),
         ensureSettings(),
         reportsColl.find({}).sort({ createdAt: -1 }).toArray(),
@@ -1705,7 +1778,7 @@ module.exports = function (db, io) {
         const visibleDealIds = deals.map((d) => d._id);
         actFilter.$or = [{ userId: req.user.oid }, { dealId: { $in: visibleDealIds } }];
       }
-      const activities = await activitiesColl.find(actFilter).toArray();
+      const activities = await activitiesColl.find(actFilter).project({ activityType: 1 }).toArray();
 
       const userMap = Object.fromEntries(users.map((u) => [String(u._id), u]));
       const openDeals = deals.filter((d) => d.status === 'OPEN');
@@ -1791,7 +1864,7 @@ module.exports = function (db, io) {
           openDealsCount: openDeals.length,
           wonDealsCount: wonDeals.length,
           winRate,
-          newLeadsCount: leads.length,
+          newLeadsCount,
           totalActivities: activities.length,
         },
         stageFunnel,
