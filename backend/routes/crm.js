@@ -3,8 +3,8 @@ const { ObjectId } = require('mongodb');
 const { userIdFromRequest } = require('../middleware/auth');
 
 /**
- * Phân hệ CRM B2B Đất Việt Số — thiết kế chuẩn theo Docs/tabCRM.md,
- * Docs/dacta_crm.md (FR-01 -> FR-08 + ERD) và Docs/dacta_chucnang_crm.md (TC-01 -> TC-19).
+ * Phân hệ CRM B2B Đất Việt Số — thiết kế chuẩn theo Docs/tham-khao/tabCRM.md,
+ * Docs/tham-khao/dacta_crm.md (FR-01 -> FR-08 + ERD) và Docs/tham-khao/dacta_chucnang_crm.md (TC-01 -> TC-19).
  *
  * 6 nhóm chức năng cốt lõi:
  *  1. Khách hàng tiềm năng (Leads) & Quy tắc phân bổ tự động (FR-01)

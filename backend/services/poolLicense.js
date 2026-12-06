@@ -6,7 +6,7 @@ const { AssetError } = require('./assets');
 
 /**
  * Tầng nghiệp vụ Kho Key / License (Pool Key) & Điều phối cấp phát tập trung.
- * Triển khai theo đặc tả Docs/assets.md và Docs/permission.md.
+ * Triển khai theo đặc tả Docs/assets.md và Docs/tham-khao/permission.md.
  */
 function poolLicenseService(db, io) {
     const digitalAssets = db.collection('digitalAssets');

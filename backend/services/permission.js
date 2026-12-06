@@ -1,7 +1,7 @@
 const { ObjectId } = require('mongodb');
 
 /**
- * Phân hệ Phân quyền linh động (PBAC & Data Scope) — Docs/permission.md
+ * Phân hệ Phân quyền linh động (PBAC & Data Scope) — Docs/tham-khao/permission.md
  */
 
 // Danh mục toàn bộ 15 quyền hành động nhỏ nhất trong hệ thống
@@ -194,7 +194,7 @@ const DEFAULT_ROLES = [
 const userPermCache = new Map();
 
 /**
- * Áp dụng quy tắc ràng buộc phụ thuộc (Dependency Check) - Docs/permission.md 2.5
+ * Áp dụng quy tắc ràng buộc phụ thuộc (Dependency Check) - Docs/tham-khao/permission.md 2.5
  * Khi tick Update/Delete/Manage -> tự động tick kèm View tương ứng
  */
 function enforceDependencies(permissionCodes) {
@@ -383,7 +383,7 @@ async function updateUserPermissions(db, io, targetUserId, payload, actor) {
   let finalPermissions = enforceDependencies(payload.permissions || []);
   const roleTemplate = payload.roleTemplate || null;
 
-  // Quy tắc bảo vệ tài khoản Super Admin (Docs/permission.md 2.5)
+  // Quy tắc bảo vệ tài khoản Super Admin (Docs/tham-khao/permission.md 2.5)
   if (targetUser.role === 'SUPER_ADMIN') {
     finalScope = 'ALL';
     if (!finalPermissions.includes('iam.edit')) {
@@ -446,7 +446,7 @@ async function updateUserPermissions(db, io, targetUserId, payload, actor) {
     }
   );
 
-  // 3. Cache Invalidation tức thì (Docs/permission.md 2.5)
+  // 3. Cache Invalidation tức thì (Docs/tham-khao/permission.md 2.5)
   invalidatePermissionCache(targetUserId);
 
   // 4. Phát socket event tới client để frontend cập nhật quyền ngay mà không cần logout

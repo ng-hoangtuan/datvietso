@@ -90,7 +90,7 @@ const notifStore = useNotificationCenterStore()
   <VerticalNavSectionTitle :item="{
     heading: 'Apps & Pages',
   }" />
-  <!-- 👉 Phân hệ CRM B2B chuẩn theo Docs/tabCRM.md -->
+  <!-- 👉 Phân hệ CRM B2B chuẩn theo Docs/tham-khao/tabCRM.md -->
   <VerticalNavGroup :item="{
     title: 'CRM',
     icon: 'ri-filter-3-line',
